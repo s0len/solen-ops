@@ -366,7 +366,12 @@ def parse_csv(path):
         except ValueError:
             dur_raw = 0
         dur = int(dur_raw) if dur_in_ms else int(dur_raw) * 1000
-        artists = [a for a in (cell(col_artist), cell(col_album_artist)) if a]
+        # exportify joins every credited artist with ";" in ONE cell ("Cheat
+        # Codes;Kris Kross Amsterdam"). Unsplit, that string is only a substring
+        # match for a library artist that happens to be written the same way, so
+        # "Cheat Codes x Kris Kross Amsterdam" was a miss.
+        artists = [a.strip() for value in (cell(col_artist), cell(col_album_artist))
+                   for a in value.split(";") if a.strip()]
         tracks.append({"name": name, "artists": artists,
                        "album": cell(col_album), "dur": dur})
     if not tracks:

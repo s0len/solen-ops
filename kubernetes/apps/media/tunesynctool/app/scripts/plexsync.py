@@ -116,7 +116,7 @@ def load_plex_index(plex, section):
     """Pull the whole music section ONCE into an in-memory index.
 
     Returns (by_title, title_keys, count):
-      by_title   : {normalized_title -> [(ntitle, {norm_artists}, dur_ms, ratingKey)]}
+      by_title   : {normalized_title -> [(ntitle, {norm_artists}, dur_ms, ratingKey, version_marks)]}
       title_keys : list of the distinct normalized titles (the keys of by_title)
       count      : number of indexed tracks
 
