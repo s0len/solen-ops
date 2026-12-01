@@ -153,7 +153,7 @@ libraries:
           target_collection: Trending Movies
 
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -256,7 +256,7 @@ libraries:
           "use_U&Yesterday": false
 
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -344,7 +344,7 @@ libraries:
           # font: config/arial.ttf
           addon_offset: 50
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -458,7 +458,7 @@ libraries:
           final_vertical_offset: 0
 
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -536,7 +536,7 @@ libraries:
     #     vertical_offset: 25
     #           #vertical_align: top
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -637,7 +637,7 @@ libraries:
     #       vertical_offset: 304
     #       vertical_align: top
     operations:
-      assets_for_all: true
+      assets_for_all: false
       delete_collections:
         managed: true
         configured: false
@@ -663,13 +663,13 @@ settings:
   cache: true
   cache_expiration: 5
   check_nightly: false
-  create_asset_folders: true
+  create_asset_folders: false
   custom_repo: ""
   default_collection_order: ""
   delete_below_minimum: true
   delete_not_scheduled: false
   dimensional_asset_rename: true
-  download_url_assets: true
+  download_url_assets: false
   item_refresh_delay: 0
   ignore_ids:
   ignore_imdb_ids:
