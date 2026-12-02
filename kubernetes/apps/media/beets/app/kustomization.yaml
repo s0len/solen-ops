@@ -14,6 +14,7 @@ configMapGenerator:
       - ./config/import-overlay.yaml
       - nightly-import.sh=./scripts/nightly-import.sh
       - chartpack-import.py=./scripts/chartpack-import.py
+      - tagstyle.py=./scripts/tagstyle.py
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

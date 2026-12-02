@@ -14,6 +14,9 @@ VERBOSE_LOG=/config/nightly-import.log
 IMPORT_LOG=/config/nightly-verbs.log
 UNMATCHED=/config/unmatched-latest.txt
 RUN_LOG=/config/nightly-run.log
+TAGSTYLE=${BEETS_TAGSTYLE:-/scripts/tagstyle.py}
+TAGSTYLE_DIR=${BEETS_TAGSTYLE_DIR:-/config/tagstyle}
+LIBRARY=${BEETS_LIBRARY:-/config/library.db}
 
 # A torrent arrives in /data/torrents/music by being moved out of
 # /data/torrents/temp. The move is atomic per file, not per directory, so give
@@ -36,6 +39,12 @@ PER_DIR_MAX=${BEETS_PER_DIR_MAX:-900}
 CHARTPACK_MAX=${BEETS_CHARTPACK_MAX:-1800}
 CURSOR=/config/nightly-cursor.txt
 
+# What one styling pass may spend rewriting tags, at about five files a second
+# over NFS. It ends itself there, between two files, for the same reason the
+# album loop does. The pass after the loop starts when the work budget and the
+# last directory are spent, and must still leave room for the report.
+TAGSTYLE_BUDGET=${BEETS_TAGSTYLE_BUDGET:-1200}
+
 SUMMARY=""
 
 log() {
@@ -49,6 +58,74 @@ say() {
     SUMMARY="${SUMMARY}$*"$'\n'
 }
 tracks() { "$BEET" stats 2>/dev/null | awk '/^Tracks:/{print $2}'; }
+
+# The library has one tag style (scripts/tagstyle.py) and every track in it was
+# converted on 2026-12-02. Chart packs still arrive in Spotify's style and albums
+# in whatever MusicBrainz had, so what a run imports is styled before the run
+# ends: tags and file names together.
+#
+# Only what this run imported. "New" is every track with a higher id than the
+# newest one before the import, and the engine refuses anything older than a day
+# on top of that. A track that was already here is never changed from this
+# script; the report at the end only counts such tracks.
+#
+# Nothing here waits for Navidrome's hourly scan. A track it has not seen cannot
+# be lost, and the chart tracks -- the ones that change the most -- are styled
+# minutes after the run starts. The scan's minute is not ours to know anyway: it
+# counts from when Navidrome last started.
+#
+# None of this may fail the import. Every way out of these two functions is a
+# line in the log and, when something went wrong, in the notification.
+style_from=""
+style_failed=""
+style_drift=""
+STYLE_LINES=()
+
+style_new() {
+    local what=$1 out rc=0 line
+    [[ -f $TAGSTYLE && -n $style_from ]] || return 0
+    out=$(mktemp)
+    timeout -k 60 "$((TAGSTYLE_BUDGET + 900))" "$PYTHON" -u "$TAGSTYLE" new --apply \
+        --after-id "$style_from" --budget "$TAGSTYLE_BUDGET" \
+        --changes "$TAGSTYLE_DIR/nya-andringar.tsv" >"$out" 2>&1 &
+    child_pid=$!
+    wait "$child_pid" || rc=$?
+    child_pid=""
+    cat "$out" >>"$VERBOSE_LOG" 2>/dev/null
+    line=$(grep '^taggstil nya:' "$out" | tail -n 1)
+    rm -f "$out"
+    if (( rc == 0 )) && [[ -n $line ]]; then
+        log "$line ($what)"
+        # Worth a line in the notification only if something happened.
+        [[ $line == *", 0 omtaggade, 0 omdöpta, 0 kvar "* ]] || STYLE_LINES+=("$line ($what)")
+        # The next pass starts after these; a failed one is tried again whole.
+        style_from=$("$PYTHON" "$TAGSTYLE" last-id --library "$LIBRARY" 2>/dev/null) || style_from=""
+    else
+        style_failed="${style_failed:+$style_failed; }nya spår ($what) avslutade med $rc${line:+: $line}"
+        log "FEL taggstil: nya spår ($what) avslutade med $rc; spår med id över $style_from kan vara ostilade, se $VERBOSE_LOG"
+    fi
+}
+
+style_report() {
+    local out rc=0 line
+    [[ -f $TAGSTYLE && -w $TAGSTYLE_DIR ]] || return 0
+    out=$(mktemp)
+    timeout -k 60 600 "$PYTHON" -u "$TAGSTYLE" report --library "$LIBRARY" \
+        --out "$TAGSTYLE_DIR/rapport" >"$out" 2>&1 &
+    child_pid=$!
+    wait "$child_pid" || rc=$?
+    child_pid=""
+    cat "$out" >>"$VERBOSE_LOG" 2>/dev/null
+    line=$(grep '^avviker från stilen:' "$out" | tail -n 1)
+    rm -f "$out"
+    if (( rc == 0 )) && [[ -n $line ]]; then
+        log "taggstil: $line (rapport i $TAGSTYLE_DIR/rapport)"
+        [[ $line == "avviker från stilen: 0 spår, 0 album "* ]] || style_drift=$line
+    else
+        style_failed="${style_failed:+$style_failed; }rapporten avslutade med $rc"
+        log "FEL taggstil: rapporten avslutade med $rc, se $VERBOSE_LOG"
+    fi
+}
 
 notify() {
     local title=$1 priority=$2 body=$3
@@ -105,6 +182,21 @@ before_tracks=$(tracks)
 before_lines=$(wc -l <"$IMPORT_LOG")
 log "bibliotek före: ${before_tracks:-?} spår"
 
+if [[ -f $TAGSTYLE ]]; then
+    # Without this number nothing can be called new, so nothing is styled:
+    # guessing it would hand existing tracks to a step meant for imports.
+    if ! mkdir -p "$TAGSTYLE_DIR" 2>/dev/null || [[ ! -w $TAGSTYLE_DIR ]]; then
+        style_failed="kan inte skriva i $TAGSTYLE_DIR (ägarskap?)"
+    elif ! style_from=$("$PYTHON" "$TAGSTYLE" last-id --library "$LIBRARY" 2>/dev/null) ||
+        [[ ! $style_from =~ ^[0-9]+$ ]]; then
+        style_from=""
+        style_failed="kunde inte läsa bibliotekets högsta spår-id"
+    fi
+    [[ -n $style_failed ]] && log "FEL taggstil: $style_failed; nattens nya spår stilas inte"
+else
+    log "taggstil: $TAGSTYLE saknas, steget hoppas över"
+fi
+
 # Chart packs first, because this step is what refreshes the classification the
 # album loop below reads. A pack is not an album: 50-90 tracks from as many
 # releases, so album matching cannot succeed and used to fail expensively -- one
@@ -156,6 +248,10 @@ if [[ -x $CHARTPACK ]] || [[ -f $CHARTPACK ]]; then
         wait "$child_pid" || log "FEL chartpaket-import avslutade med $?"
         child_pid=""
         find "$STAGING" -type d -empty -delete 2>/dev/null || true
+        # Now rather than after the album loop, which can run for hours: these
+        # are the tracks that would otherwise sit in Navidrome as "A, B" by one
+        # artist who is neither.
+        style_new chartpaket
     fi
 fi
 
@@ -307,6 +403,9 @@ else
     : >"$CURSOR"
 fi
 
+style_new album
+style_report
+
 after_tracks=$(tracks)
 added=$(( ${after_tracks:-0} - ${before_tracks:-0} ))
 
@@ -319,6 +418,15 @@ unmatched=$(wc -l <"$UNMATCHED")
 
 say "$added nya spår, biblioteket har nu ${after_tracks:-?}"
 say "$total mappar: $processed importanrop, $collections samlingar, $charts chartpaket, $loose lösa spår, $settling väntar, $timedout avbrutna, $failed fel"
+# Up here because Pushover cuts the message at 1000 characters, and a styling
+# step that failed without anyone hearing of it is how the library drifts.
+if [[ -n $style_failed ]]; then
+    say "TAGGSTILEN MISSLYCKADES: $style_failed"
+fi
+for line in "${STYLE_LINES[@]}"; do say "$line"; done
+if [[ -n $style_drift ]]; then
+    say "$style_drift, se $TAGSTYLE_DIR/rapport"
+fi
 if (( remaining > 0 )); then
     say "budgeten tog slut efter $((SECONDS / 60)) min: $remaining mappar kvar, nästa körning börjar vid $resume_at"
 fi
@@ -372,6 +480,12 @@ fi
 if [[ -n $chart_failed ]]; then
     notify "beets: chartpaketsteget failade" 1 "$SUMMARY"
     exit 1
+fi
+
+if [[ -n $style_failed ]]; then
+    # The import itself went through, so the job does not fail for this.
+    notify "beets: $added nya spår, taggstilen failade" 0 "$SUMMARY"
+    exit 0
 fi
 
 notify "beets: $added nya spår" 0 "$SUMMARY"

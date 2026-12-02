@@ -142,6 +142,9 @@ spec:
           - path: /scripts/chartpack-import.py
             subPath: chartpack-import.py
             readOnly: true
+          - path: /scripts/tagstyle.py
+            subPath: tagstyle.py
+            readOnly: true
 
       data:
         type: nfs
