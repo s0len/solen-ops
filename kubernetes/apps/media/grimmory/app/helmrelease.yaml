@@ -45,7 +45,7 @@ spec:
           mariadb:
             image:
               repository: docker.io/library/mariadb
-              tag: 13.0.2
+              tag: 13.1.2
             env:
               MARIADB_DATABASE: grimmory
               MARIADB_USER: grimmory
@@ -86,7 +86,7 @@ spec:
           wait-for-mariadb:
             image:
               repository: docker.io/library/mariadb
-              tag: 13.0.2
+              tag: 13.1.2
             command:
               - bash
               - -c
