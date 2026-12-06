@@ -42,7 +42,7 @@ spec:
           app:
             image:
               repository: ghcr.io/stevezau/shortlist
-              tag: 1.15.0@sha256:cb362541b937c2cc8e48769d28a87f9a71ef167890896cf0a6857eac699f85df
+              tag: 1.16.3@sha256:deb596194cea44b1087113cfc6a99035d840249e0c837685d1954f159cf194ee
             env:
               TZ: ${TIMEZONE}
               PLEX_URL: http://${PLEX_IP}:32400
