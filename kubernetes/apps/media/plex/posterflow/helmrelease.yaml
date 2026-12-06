@@ -41,7 +41,7 @@ spec:
           app:
             image:
               repository: docker.io/dweagle/posterflow
-              tag: 0.20.3@sha256:9afa67f1448dc2a4f52aa0a64f789ecec1d8524a9d93d8aa7f86bdcd2c8652ed
+              tag: 0.20.5@sha256:a92b8cd0affd8f8aedbe42106e1e18d3bf949ec03674dbb9a92c5e9358246404
             command:
               - python
               - main.py
