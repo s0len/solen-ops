@@ -38,7 +38,7 @@ spec:
           init-migrations:
             image:
               repository: ghcr.io/s0len/tvsportsdb-backend
-              tag: latest@sha256:99a558a99a72ed9c5680bc934d10037e41a4a5f11b348f53255ce7f23207f2b5
+              tag: latest@sha256:68c8f3cb49411b4a4dd093bbbbc21d2c69fa323f018b5c94742348c58f497b7e
             command: ["alembic", "upgrade", "head"]
             env:
               DATABASE_URL:
@@ -58,7 +58,7 @@ spec:
           app:
             image:
               repository: ghcr.io/s0len/tvsportsdb-backend
-              tag: latest@sha256:99a558a99a72ed9c5680bc934d10037e41a4a5f11b348f53255ce7f23207f2b5
+              tag: latest@sha256:68c8f3cb49411b4a4dd093bbbbc21d2c69fa323f018b5c94742348c58f497b7e
             env:
               TZ: ${TIMEZONE}
               ENVIRONMENT: production
