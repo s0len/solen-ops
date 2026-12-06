@@ -36,7 +36,7 @@ spec:
           app:
             image:
               repository: public.ecr.aws/docker/library/alpine
-              tag: "3.24"
+              tag: "3.25"
             command: ["/bin/sh", "/scripts/defrag.sh"]
             env:
               ETCD_NODES: "192.168.10.40 192.168.10.41 192.168.10.42"
