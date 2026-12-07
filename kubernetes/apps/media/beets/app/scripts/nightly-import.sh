@@ -16,6 +16,9 @@ UNMATCHED=/config/unmatched-latest.txt
 RUN_LOG=/config/nightly-run.log
 TAGSTYLE=${BEETS_TAGSTYLE:-/scripts/tagstyle.py}
 TAGSTYLE_DIR=${BEETS_TAGSTYLE_DIR:-/config/tagstyle}
+# Every value the style has replaced. The engine appends to it and the chart-pack
+# step reads it, to compare a pack with the library's tracks as they arrived.
+TAGSTYLE_CHANGES=$TAGSTYLE_DIR/andringar.tsv
 LIBRARY=${BEETS_LIBRARY:-/config/library.db}
 
 # A torrent arrives in /data/torrents/music by being moved out of
@@ -79,6 +82,7 @@ tracks() { "$BEET" stats 2>/dev/null | awk '/^Tracks:/{print $2}'; }
 style_from=""
 style_failed=""
 style_drift=""
+style_warn=""
 STYLE_LINES=()
 
 style_new() {
@@ -87,7 +91,7 @@ style_new() {
     out=$(mktemp)
     timeout -k 60 "$((TAGSTYLE_BUDGET + 900))" "$PYTHON" -u "$TAGSTYLE" new --apply \
         --after-id "$style_from" --budget "$TAGSTYLE_BUDGET" \
-        --changes "$TAGSTYLE_DIR/nya-andringar.tsv" >"$out" 2>&1 &
+        --changes "$TAGSTYLE_CHANGES" >"$out" 2>&1 &
     child_pid=$!
     wait "$child_pid" || rc=$?
     child_pid=""
@@ -193,6 +197,12 @@ if [[ -f $TAGSTYLE ]]; then
         style_failed="kunde inte läsa bibliotekets högsta spår-id"
     fi
     [[ -n $style_failed ]] && log "FEL taggstil: $style_failed; nattens nya spår stilas inte"
+    # Not a failure of this run, but nothing else would ever mention it: without
+    # the record the chart-pack step no longer recognises what the library has.
+    if [[ ! -s $TAGSTYLE_CHANGES ]]; then
+        style_warn="stiljournalen $TAGSTYLE_CHANGES saknas: chartpaket kan importera kopior, inga uppgraderingar görs"
+        log "VARNING taggstil: $style_warn"
+    fi
 else
     log "taggstil: $TAGSTYLE saknas, steget hoppas över"
 fi
@@ -221,8 +231,8 @@ if [[ -x $CHARTPACK ]] || [[ -f $CHARTPACK ]]; then
         log "FEL chartpaket: $chart_failed"
     else
         CHARTPACK_DATE=$(date '+%F') timeout -k 60 "$CHARTPACK_MAX" "$PYTHON" -u "$CHARTPACK" \
-            --src "$SRC" --staging "$STAGING" --state "$CHARTPACK_STATE" --apply \
-            >>"$CHARTPACK_LOG" 2>&1 &
+            --src "$SRC" --staging "$STAGING" --state "$CHARTPACK_STATE" \
+            --changes "$TAGSTYLE_CHANGES" --apply >>"$CHARTPACK_LOG" 2>&1 &
         child_pid=$!
         if wait "$child_pid"; then
             chart_new=$(awk -F: '/^att importera:/{gsub(/ /,"",$2); print $2}' "$CHARTPACK_LOG")
@@ -422,6 +432,9 @@ say "$total mappar: $processed importanrop, $collections samlingar, $charts char
 # step that failed without anyone hearing of it is how the library drifts.
 if [[ -n $style_failed ]]; then
     say "TAGGSTILEN MISSLYCKADES: $style_failed"
+fi
+if [[ -n $style_warn ]]; then
+    say "VARNING: $style_warn"
 fi
 for line in "${STYLE_LINES[@]}"; do say "$line"; done
 if [[ -n $style_drift ]]; then

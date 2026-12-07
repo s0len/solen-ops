@@ -36,6 +36,9 @@ AUDIO = (".mp3", ".flac", ".m4a", ".ogg", ".opus")
 LIBRARY = "/config/library.db"
 MUSIC_ROOT = "/data/media/musik"
 
+# Where tagstyle.py records every field it changes, with the value it replaced.
+CHANGES = "/config/tagstyle/andringar.tsv"
+
 # Bump whenever classify() changes its mind about anything. Cached verdicts
 # are keyed on the directory's mtime, and a torrent directory never changes once
 # it seeds, so without this a corrected classifier would never revisit a verdict
@@ -295,14 +298,87 @@ def read_tags(path):
     }
 
 
-def load_library():
-    """Two title indexes keyed on the lead artist, plus canonical spellings."""
+def load_originals(path):
+    """The tags each track and album arrived with, where the tag style changed them.
+
+    The library is kept in one tag style (tagstyle.py), and a pack is not: it
+    says "Wonderwall - Remastered" by "Oasis" where the library now says
+    "Wonderwall", and "See You Again (feat. Charlie Puth)" by "Wiz Khalifa" where
+    the library has moved the guest into the artist field. Compared as they
+    stand, a thousand library tracks no longer matched the very files they were
+    imported from, and would have been imported again.
+
+    Comparing in the library's style instead cannot be made to work. The style
+    throws information away -- once the remaster note is gone, the remaster and
+    the original are one title -- so every key built from today's tags also
+    matches songs it never matched before, and a match here can end in a library
+    file being replaced. What does work is to compare each track in the form it
+    came in: tagstyle.py writes down every value it replaces, and the earliest
+    one on record for a field is what a pack will bring again.
+
+    Each entry is (the first value on record, the last value written). The
+    second is there to be checked against the library: a record is only believed
+    while it still ends in what the track holds now. A title someone has since
+    corrected by hand, or an id that went to another track after a deletion,
+    falls back to being compared as it stands.
+
+    Returns None when there is no record to read, which is not the same as a
+    record with nothing in it for a given track.
+    """
+    items, albums = {}, {}
+    try:
+        fh = open(path, encoding="utf-8", newline="\n")
+    except OSError:
+        return None
+    first, last = {}, {}
+    with fh:
+        for line in fh:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) != 6 or cols[3] not in ("artist", "albumartist", "title", "album"):
+                continue
+            stamp, kind, oid, field, before, after = cols
+            if kind not in ("spår", "album") or not oid.isdigit():
+                continue
+            key = (kind, int(oid), field)
+            if key not in first or stamp < first[key][0]:
+                first[key] = (stamp, before)
+            if key not in last or stamp >= last[key][0]:
+                last[key] = (stamp, after)
+    if not first:
+        return None
+    for (kind, oid, field), (_, before) in first.items():
+        (items if kind == "spår" else albums).setdefault(oid, {})[field] = (before, last[kind, oid, field][1])
+    return items, albums
+
+
+def as_arrived(was, field, now):
+    """The value a field arrived with, if the record of it still fits the library."""
+    if not was or field not in was:
+        return now
+    before, after = was[field]
+    # The record keeps one change per line, so it stores tabs and line breaks as spaces.
+    return before if after == re.sub(r"[\t\r\n]", " ", now or "") else now
+
+
+def load_library(changes=None):
+    """Two title indexes keyed on the lead artist, plus canonical spellings.
+
+    Everything here is built from the tags as they arrived (load_originals), so
+    it is the same index a pack met before the library was restyled.
+    """
     db = sqlite3.connect(f"file:{LIBRARY}?mode=ro", uri=True)
-    rows = list(
-        db.execute(
-            "SELECT artist, albumartist, title, length, id, format, bitrate, path FROM items"
-        )
-    )
+    originals = load_originals(changes or CHANGES)
+    was_item, was_album = originals or ({}, {})
+    rows = []
+    for artist, albumartist, title, length, iid, fmt, bitrate, path in db.execute(
+        "SELECT artist, albumartist, title, length, id, format, bitrate, path FROM items"
+    ):
+        was = was_item.get(iid)
+        if was:
+            artist = as_arrived(was, "artist", artist)
+            albumartist = as_arrived(was, "albumartist", albumartist)
+            title = as_arrived(was, "title", title)
+        rows.append((artist, albumartist, title, length, iid, fmt, bitrate, path))
 
     # Full artist strings first, so primary() can recognise a band whose name
     # contains a comma or a featuring word and leave it intact.
@@ -341,12 +417,14 @@ def load_library():
     # disambiguate here (its first key is albumtype, "" on an as-is import versus
     # "album" on the MB-tagged one, so the loop breaks without adding a suffix)
     # and 47 mp3s would have landed among an existing album's flacs.
-    albums = {
-        (norm(aa), norm(alb))
-        for aa, alb in db.execute("SELECT albumartist, album FROM albums")
-        if aa and alb
-    }
-    return strict, loose, canonical, known, albums
+    albums = set()
+    for aid, aa, alb in db.execute("SELECT id, albumartist, album FROM albums"):
+        was = was_album.get(aid)
+        if was:
+            aa, alb = as_arrived(was, "albumartist", aa), as_arrived(was, "album", alb)
+        if aa and alb:
+            albums.add((norm(aa), norm(alb)))
+    return strict, loose, canonical, known, albums, originals
 
 
 def find_existing(strict, loose, key_artist, title, length):
@@ -526,6 +604,11 @@ def main():
         default="/config/chartpack.lock",
         help="refuse to run while another copy holds this",
     )
+    ap.add_argument(
+        "--changes",
+        default=CHANGES,
+        help="tagstyle.py's record of the values it replaced; tracks are compared as they arrived",
+    )
     args = ap.parse_args()
 
     lock = take_lock(args.lock)
@@ -600,9 +683,23 @@ def main():
     for p in packs:
         print(f"  {p}")
 
-    strict, loose, canonical, known, lib_albums = load_library()
+    strict, loose, canonical, known, lib_albums, originals = load_library(args.changes)
     print(f"biblioteksindex: {len(strict)} strikta, {len(loose)} lösa (artist, titel)-par")
     print(f"befintliga album: {len(lib_albums)}")
+    if originals is None:
+        # Without the record the index holds the restyled tags, and those match
+        # differently from what the packs were written against: songs the
+        # library has go unrecognised, and songs it does not have can look like
+        # ones it has. The first costs a second copy. The second would let an
+        # upgrade replace the wrong file, so upgrades wait until the record is back.
+        print(f"VARNING stiljournal: {args.changes} saknas eller är tom - spår jämförs i husstilen,")
+        print("  kopior kan importeras på nytt och inga uppgraderingar görs")
+        args.no_upgrade = True
+    else:
+        print(
+            f"stiljournal: {len(originals[0])} spår och {len(originals[1])} album jämförs"
+            f" i den form de kom in ({args.changes})"
+        )
 
     # Same shape as the library index so an intra-pack collapse also has to agree
     # on duration. Without that, four different recordings of one title became

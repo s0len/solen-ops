@@ -32,6 +32,15 @@ that has been in the library for a day is out of its reach whatever it is asked
 to do. Existing music is only ever reported, because Navidrome may know it by
 now and a careless rename there costs playlists.
 
+Whatever mode changes a field, the value it replaces goes into one append-only
+file first (CHANGES below). That file is not only a record. The chart-pack
+importer decides whether a song is already here by comparing a pack's tags with
+the library's, and packs keep arriving in the form this style rewrites -- the
+conversion dropped "- Remastered" from titles and moved "(feat. X)" into the
+artist field, and a thousand tracks stopped looking like themselves. So the
+importer reads this file and compares each track in the form it arrived in.
+`backfill` wrote the conversion's own changes into it from the database backup.
+
 Rules only fire when they are sure. A string that might be one band or two
 artists ("Hall & Oates" when neither half is known) is left alone and listed for
 review: a missed correction costs nothing, a wrong split invents an artist.
@@ -48,6 +57,10 @@ import unicodedata
 
 # beets joins multi-valued fields with a backslash and U+2400 in its database.
 MULTI = "\\␀"
+
+# Every field the style has changed, with the value it held before: date, kind
+# ("spår" or "album"), id, field, before, after. chartpack-import.py reads it.
+CHANGES = "/config/tagstyle/andringar.tsv"
 
 # --------------------------------------------------------------------------- text
 
@@ -907,7 +920,7 @@ def apply(args):
 
     count = _execute(
         plan, only, allowed, move=args.move, journal_path=args.journal, windows=args.quiet,
-        stop_file=args.stop_file,
+        stop_file=args.stop_file, changes_path=None if args.move else args.changes,
     )
     return 1 if count["fel"] else 0
 
@@ -918,11 +931,13 @@ _IMAGE = (".jpg", ".jpeg", ".png")
 
 
 def _execute(plan, only, allowed, move, journal_path=None, windows=None, stop_file=None,
-             lib=None, whole_albums_only=False, deadline=None, done=None):
+             lib=None, whole_albums_only=False, deadline=None, done=None, changes_path=None):
     """Carry out one pass of a plan: the tags, or (move) the file names.
 
     -> the counters, by the Swedish names the summary line prints them under.
     `done`, if given, collects the journal key of every unit that was finished.
+    `changes_path` is the file every replaced value is appended to before the
+    field is set; a pass that cannot open it changes nothing.
     """
     import time
 
@@ -940,6 +955,8 @@ def _execute(plan, only, allowed, move, journal_path=None, windows=None, stop_fi
     phase = "m" if move else "t"
     count = collections.Counter()
     started = time.time()
+    changes_log = _open_changes(changes_path) if changes_path else None
+    stamp = time.strftime("%F %T")
 
     def note(key):
         if done is not None:
@@ -965,6 +982,13 @@ def _execute(plan, only, allowed, move, journal_path=None, windows=None, stop_fi
         if stale:
             print(f"  HOPPAR {label}: ändrat sedan rapporten ({', '.join(stale)})", flush=True)
             return False
+        if changes_log:
+            # Before the store, not after: a line too many says a value was
+            # replaced by itself, a line too few loses the value for good.
+            kind, oid = label.split()
+            for f, (_, new) in changes.items():
+                _log_change(changes_log, stamp, kind, oid, f, _current(obj, f), new)
+            changes_log.flush()
         for f, (_, new) in changes.items():
             obj[f] = new
         obj.store()
@@ -1103,6 +1127,13 @@ def _execute(plan, only, allowed, move, journal_path=None, windows=None, stop_fi
             count["redan"] += 1
             return
         if not move:
+            if changes_log and "albumartist" in p["changes"]:
+                # An album hands its artist down to its tracks. Say so track by
+                # track: albums get merged and split, a track keeps its id.
+                for t in tracks:
+                    if not _same(t.albumartist, p["changes"]["albumartist"][1]):
+                        _log_change(changes_log, stamp, "spår", t.id, "albumartist",
+                                    t.albumartist, p["changes"]["albumartist"][1])
             if not set_fields(album, p["changes"], f"album {aid}"):
                 count["hoppade"] += 1
                 return
@@ -1273,25 +1304,11 @@ def new(args):
         print("TORRKÖRNING, inget ändrat. Filnamnen följer taggarna och räknas ut när de är skrivna.")
         return 0
 
-    # What a tag held before is nowhere else once the file is rewritten.
-    # Appended, never rewritten, and written first: a run that is cut off may
-    # list a change it never got to, which is the harmless way round.
-    if rewritten:
-        os.makedirs(os.path.dirname(args.changes) or ".", exist_ok=True)
-        header = not os.path.exists(args.changes) or os.path.getsize(args.changes) == 0
-        with open(args.changes, "a", encoding="utf-8") as fh:
-            if header:
-                fh.write("datum\ttyp\tid\tfält\tföre\tefter\n")
-            stamp = time.strftime("%F %T")
-            for kind, key in (("album", "albums"), ("spår", "items")):
-                for oid, p in todo[key].items():
-                    for field, (old, wanted) in p["changes"].items():
-                        fh.write(f"{stamp}\t{kind}\t{oid}\t{field}\t{_show(old)}\t{_show(wanted)}\n")
-
     deadline = started + args.budget if args.budget else None
     done = set()
     tags = _execute(
-        todo, ids, None, move=False, lib=lib, whole_albums_only=True, deadline=deadline, done=done
+        todo, ids, None, move=False, lib=lib, whole_albums_only=True, deadline=deadline, done=done,
+        changes_path=args.changes,
     )
     retagged = {int(key[2:]) for key in done if key.startswith("ti")}
     for key in done:
@@ -1414,6 +1431,77 @@ def _some(ids):
     return ", ".join(str(i) for i in ids[:10]) + (" ..." if len(ids) > 10 else "")
 
 
+def _open_changes(path):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    fresh = not os.path.exists(path) or os.path.getsize(path) == 0
+    fh = open(path, "a", encoding="utf-8", newline="\n")
+    if fresh:
+        fh.write("datum\ttyp\tid\tfält\tföre\tefter\n")
+    return fh
+
+
+def _log_change(fh, stamp, kind, oid, field, before, after):
+    # One change, one line: a tab or a line break inside a tag would cut it in two.
+    cells = [re.sub(r"[\t\r\n]", " ", _show(v)) for v in (before, after)]
+    fh.write(f"{stamp}\t{kind}\t{oid}\t{field}\t{cells[0]}\t{cells[1]}\n")
+
+
+def backfill(args):
+    """Write into the change log what the style changed before the log existed.
+
+    The library was converted on 2026-12-02 and the log was added two days
+    later, so the conversion's 44,000 retagged tracks were missing from it. Their
+    old values are in the database backup taken before the run; this compares
+    such a backup with the library and logs every artist, album artist, title
+    and album name that differs, dated as the backup is. A field the log already
+    covers is left to the earlier entry, so run it oldest backup first.
+
+    Reads both databases, appends to the log, touches nothing else.
+    """
+    import time
+
+    _not_as_root(args.library)
+    old = sqlite3.connect(f"file:{args.before}?mode=ro", uri=True)
+    now = sqlite3.connect(f"file:{args.library}?mode=ro", uri=True)
+    stamp = time.strftime("%F %T", time.localtime(os.path.getmtime(args.before)))
+
+    have = set()
+    if os.path.exists(args.changes):
+        with open(args.changes, encoding="utf-8", newline="\n") as fh:
+            for line in fh:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) == 6:
+                    have.add((cols[1], cols[2], cols[3]))
+
+    rows, count = [], collections.Counter()
+    for kind, table, fields in (
+        ("album", "albums", ("albumartist", "album")),
+        ("spår", "items", ("artist", "albumartist", "title")),
+    ):
+        was = {r[0]: r[1:] for r in old.execute(f"SELECT id, {', '.join(fields)} FROM {table}")}
+        for r in now.execute(f"SELECT id, {', '.join(fields)} FROM {table}"):
+            if r[0] not in was:
+                continue
+            for field, before, after in zip(fields, was[r[0]], r[1:]):
+                if (before or "") == (after or ""):
+                    continue
+                if (kind, str(r[0]), field) in have:
+                    count["redan loggade"] += 1
+                    continue
+                rows.append((kind, r[0], field, before or "", after or ""))
+                count[f"{kind} {field}"] += 1
+    for key, n in sorted(count.items()):
+        print(f"{n:7d}  {key}")
+    if not args.apply:
+        print(f"TORRKÖRNING: {len(rows)} rader skulle läggas till i {args.changes}, daterade {stamp}")
+        return 0
+    with _open_changes(args.changes) as fh:
+        for kind, oid, field, before, after in rows:
+            _log_change(fh, stamp, kind, oid, field, before, after)
+    print(f"{len(rows)} rader tillagda i {args.changes}, daterade {stamp}")
+    return 0
+
+
 def last_id(args):
     """The newest track's id: note it before an import, and `new --after-id` knows what came in."""
     db = sqlite3.connect(f"file:{args.library}?mode=ro", uri=True)
@@ -1473,6 +1561,7 @@ def main():
     a.add_argument("--moves", help="with --move: JSON map of item id to the reviewed target path; nothing else is renamed")
     a.add_argument("--quiet", help="local-time windows to wait out between units, e.g. 12:55-13:45,05:55-06:40")
     a.add_argument("--stop-file", default="/config/tagstyle.stop", help="create this file to end the run cleanly between units")
+    a.add_argument("--changes", default=CHANGES, help="file that every replaced value is appended to")
     n = sub.add_parser("new", help="style freshly imported tracks, tags and file names (run as abc in the beets pod)")
     which = n.add_mutually_exclusive_group(required=True)
     which.add_argument("--after-id", type=int, help="every track with a higher id than this (see last-id)")
@@ -1480,11 +1569,16 @@ def main():
     n.add_argument("--apply", action="store_true", help="write; without it only print what would change")
     n.add_argument("--max-age", type=float, default=24, help="hours since import after which a track is no longer new (default 24)")
     n.add_argument("--budget", type=int, default=0, help="seconds after which the tag pass stops cleanly between units")
-    n.add_argument("--changes", default="/config/tagstyle/nya-andringar.tsv", help="TSV that every change is appended to, old value and new")
+    n.add_argument("--changes", default=CHANGES, help="file that every replaced value is appended to")
+    b = sub.add_parser("backfill", help="log what differs between an older copy of the database and the library")
+    b.add_argument("--before", required=True, help="a database backup from before the changes")
+    b.add_argument("--library", default="/config/library.db")
+    b.add_argument("--changes", default=CHANGES)
+    b.add_argument("--apply", action="store_true", help="write; without it only count")
     i = sub.add_parser("last-id", help="print the highest item id; touches nothing")
     i.add_argument("--library", default="/config/library.db")
     args = ap.parse_args()
-    return {"report": report, "apply": apply, "new": new, "last-id": last_id}[args.cmd](args)
+    return {"report": report, "apply": apply, "new": new, "last-id": last_id, "backfill": backfill}[args.cmd](args)
 
 
 if __name__ == "__main__":
