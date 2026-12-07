@@ -127,7 +127,7 @@ spec:
 
     prometheus-node-exporter:
       fullnameOverride: node-exporter
-      extraArgs:
+      defaultArgs:
         # Exclude bogus mountpoints (Talos config files that look like mounts)
         - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/kubelet/.+/kubernetes.io~(secret|projected|configmap)|run/containerd/.+|etc/(nfsmount\.conf|cri/conf\.d/hosts))($|/)
         - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$
