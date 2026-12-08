@@ -4,11 +4,6 @@
 ---
 machine:
   type: controlplane
-  # Dedicated SSD for etcd to reduce I/O contention
-  disks:
-    - device: /dev/disk/by-id/ata-KINGSTON_SV300S37A240G_50026B786500A926
-      partitions:
-        - mountpoint: /var/lib/etcd
 ---
 apiVersion: v1alpha1
 kind: LinkConfig
