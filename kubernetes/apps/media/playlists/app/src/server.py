@@ -488,6 +488,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if state == "global":
                 self._send(429, ui.login(
+                    csrf=self._cookies().get("csrf0", ""),
                     error="För många inloggningsförsök just nu. Vänta en stund."))
                 return
 
@@ -506,14 +507,17 @@ class Handler(BaseHTTPRequestHandler):
                 # Identical text for a wrong password and a nonexistent user, so the
                 # form cannot be used to discover who has an account.
                 self._send(200, ui.login(
+                    csrf=self._cookies().get("csrf0", ""),
                     error="Fel användarnamn eller lösenord. Det är samma som i Navidrome."),
                     extra_log={"user": username, "action": "login-denied"})
                 return
             self._send(200, ui.login(
+                csrf=self._cookies().get("csrf0", ""),
                 error="Musikservern svarade inte som väntat. Försök igen om en stund."))
             return
         except subsonic.NavidromeUnreachable:
             self._send(200, ui.login(
+                csrf=self._cookies().get("csrf0", ""),
                 error="Jag kunde inte nå musikservern. Försök igen om en stund."))
             return
 
