@@ -138,11 +138,24 @@ def norm_title(s):
     return s
 
 
-def norm_artist(s):
-    s = fold(s or "").lower()
-    s = _ARTIST_SPLIT.split(s)[0]
+def _norm_name(s):
+    # An apostrophe is part of the word, not a gap: "B-52's" and "B‐52s" must both
+    # come out as "b 52s", and "Guns N' Roses" as "guns n roses".
+    s = re.sub(r"['\u2019\u2018`\u00b4]", "", s)
     s = re.sub(r"[^a-z0-9]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def norm_artist(s):
+    s = fold(s or "").lower()
+    return _norm_name(_ARTIST_SPLIT.split(s)[0])
+
+
+def norm_artists(s):
+    """Every artist named in one credit string: "B.B. King & Eric Clapton" gives
+    both, so the duet matches whichever of them the other side names first."""
+    s = fold(s or "").lower()
+    return {p for p in (_norm_name(x) for x in _ARTIST_SPLIT.split(s)) if p}
 
 
 def add_to_index(by_title, title, artists, dur_ms, ident):
@@ -161,9 +174,7 @@ def add_to_index(by_title, title, artists, dur_ms, ident):
     normed = set()
     for src in artists or ():
         if src:
-            na = norm_artist(src)
-            if na:
-                normed.add(na)
+            normed |= norm_artists(src)
     by_title.setdefault(nt, []).append((nt, normed, dur_ms or 0, ident, version_marks(title)))
     return True
 
@@ -184,7 +195,10 @@ def find_match(by_title, title_keys, track):
     target_title = norm_title(track["name"])
     if not target_title:
         return None
-    target_artists = {norm_artist(a) for a in track["artists"] if a}
+    target_artists = set()
+    for a in track["artists"]:
+        if a:
+            target_artists |= norm_artists(a)
     target_artists.discard("")
     sp_dur = track["dur"]
     tt = target_title
