@@ -1,0 +1,23 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./ciliumnetworkpolicy.yaml
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+  - ./prometheusrule.yaml
+  - ./pvc.yaml
+configMapGenerator:
+  - name: card-agent-hermes-configmap
+    files:
+      - hermes-config.yaml=./resources/hermes-config.yaml
+      - hermes-init.sh=./resources/hermes-init.sh
+      - hermes-cron-bootstrap.sh=./resources/hermes-cron-bootstrap.sh
+      - hermes-review-prompt.md=./resources/hermes-review-prompt.md
+      - hermes-heartbeat.sh=./resources/hermes-heartbeat.sh
+      - cardctl-gate.sh=./resources/cardctl-gate.sh
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled

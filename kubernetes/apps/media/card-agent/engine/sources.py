@@ -1,0 +1,71 @@
+"""Sonarr, Plex and Poster Flow over plain HTTP (stdlib only)."""
+import json
+import os
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+
+def _get(url, headers, timeout=60):
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+class Sonarr:
+    def __init__(self, url=None, key=None):
+        self.url = (url or os.environ['SONARR_URL']).rstrip('/')
+        self.key = key or os.environ['SONARR_API_KEY']
+
+    def get(self, path, **params):
+        q = ('?' + urllib.parse.urlencode(params)) if params else ''
+        return json.loads(_get(f'{self.url}/api/v3/{path}{q}', {'X-Api-Key': self.key, 'Accept': 'application/json'}))
+
+    def series(self):
+        return self.get('series')
+
+    def episodes(self, series_id):
+        return self.get('episode', seriesId=series_id, includeEpisodeFile='true')
+
+    def imports_since(self, iso):
+        return self.get('history/since', date=iso, eventType='downloadFolderImported', includeSeries='true',
+                        includeEpisode='true')
+
+
+class Plex:
+    def __init__(self, url=None, token=None):
+        self.url = (url or os.environ['PLEX_URL']).rstrip('/')
+        self.token = token or os.environ['PLEX_TOKEN']
+
+    def xml(self, path):
+        sep = '&' if '?' in path else '?'
+        return ET.fromstring(_get(f'{self.url}{path}{sep}X-Plex-Token={self.token}', {'Accept': 'application/xml'}))
+
+    def show_key_from_episode(self, rk):
+        node = self.xml(f'/library/metadata/{rk}').find('Video')
+        return node.get('grandparentRatingKey') if node is not None else None
+
+    def episode_titles(self, show_key):
+        out = {}
+        for v in self.xml(f'/library/metadata/{show_key}/allLeaves').findall('Video'):
+            try:
+                out[(int(v.get('parentIndex')), int(v.get('index')))] = {'title': v.get('title'), 'rk': v.get('ratingKey')}
+            except (TypeError, ValueError):
+                continue
+        return out
+
+
+class PosterFlow:
+    def __init__(self, url=None, password=None):
+        self.url = (url or os.environ['POSTERFLOW_URL']).rstrip('/')
+        self.password = password or os.environ['POSTERFLOW_PASSWORD']
+
+    def post(self, path, body):
+        req = urllib.request.Request(f'{self.url}{path}', data=json.dumps(body).encode(), method='POST',
+                                     headers={'Authorization': f'Bearer {self.password}',
+                                              'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b'{}')
+
+    def sync_artwork_drive(self, target_index):
+        return self.post('/api/jobs/idarr-sync', {'sync_target_index': target_index})

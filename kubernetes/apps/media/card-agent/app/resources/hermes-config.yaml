@@ -1,0 +1,79 @@
+# Copied to $HERMES_HOME/config.yaml by hermes-init.sh. Flux substitution is disabled on its ConfigMap.
+_config_version: 41
+
+model:
+  provider: "openai-codex"
+  # The only model on this seat that Hermes feeds images natively (agent/image_routing.py);
+  # the gpt-5.6 line would get a text description of each card instead.
+  default: "gpt-6-astra"
+
+terminal:
+  cwd: /opt/data/workspace
+
+agent:
+  max_turns: 60
+  reasoning_effort: "medium"
+  disabled_toolsets: [memory, skills, session_search, cronjob, kanban, connections]
+
+approvals:
+  mode: manual
+  unattended_mode: deny
+  cron_mode: deny
+  single_query_mode: deny
+  # The reviewer needs cardctl, ls and cat. It has no cluster token, no NAS mount and no secrets;
+  # these globs keep it off its own credential files and off anything that writes elsewhere.
+  deny:
+    - "*kubectl*"
+    - "*curl*"
+    - "*wget*"
+    - "*opt/data/config.yaml*"
+    - "*opt/data/.env*"
+    - "*opt/data/auth.json*"
+    - "*.hermes/config.yaml*"
+    - "*rm -r*"
+    - "*rm -f*"
+
+security:
+  redact_secrets: true
+  tirith_enabled: false
+
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+  nudge_interval: 0
+
+skills:
+  creation_nudge_interval: 0
+
+auxiliary:
+  background_review:
+    enabled: false
+
+onboarding:
+  profile_build: "off"
+  seen:
+    busy_input_prompt: true
+    tool_progress_prompt: true
+    profile_build_offered: true
+    openclaw_residue_cleanup: true
+
+sessions:
+  auto_prune: true
+  retention_days: 30
+
+kanban:
+  dispatch_in_gateway: false
+
+platform_toolsets:
+  cron: [terminal, vision]
+
+# No platform at all: the gateway logs "No messaging platforms enabled" and keeps running for cron.
+platforms: {}
+
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+
+updates:
+  check: false

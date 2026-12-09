@@ -1,0 +1,61 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: card-agent
+spec:
+  # Egress only: the pod holds the OpenAI login plus Sonarr, Plex and Poster Flow credentials.
+  # NFS is mounted by the kubelet and is not pod egress.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: card-agent
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: media
+            app.kubernetes.io/name: sonarr
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: media
+            app.kubernetes.io/name: plex
+      toPorts:
+        - ports:
+            - port: "32400"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: media
+            app.kubernetes.io/name: posterflow
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # chatgpt.com + auth.openai.com: the Hermes login. raw.githubusercontent.com: title_cards.yaml.
+    # api.mediux.pro: MediUX card downloads.
+    - toFQDNs:
+        - matchName: chatgpt.com
+        - matchName: auth.openai.com
+        - matchName: raw.githubusercontent.com
+        - matchName: api.mediux.pro
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

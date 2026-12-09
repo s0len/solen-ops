@@ -1,0 +1,46 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: card-agent-rules
+spec:
+  groups:
+    - name: card-agent.rules
+      rules:
+        - alert: CardAgentHeartbeatStale
+          expr: |
+            card_agent_hermes_heartbeat_timestamp_seconds > 0
+              and time() - card_agent_hermes_heartbeat_timestamp_seconds > 93600
+          for: 15m
+          annotations:
+            summary: The card agent's Hermes login has not answered for {{ $value | humanizeDuration }}
+            description: >-
+              The daily heartbeat of media/card-agent is stale, so its OpenAI login has died or the
+              Hermes scheduler stopped. New episode cards wait in review until it is fixed. Log in again
+              with the steps in kubernetes/apps/media/card-agent/README.md.
+          labels:
+            severity: warning
+
+        - alert: CardAgentReviewStuck
+          expr: card_agent_pending_oldest_seconds > 14400
+          for: 15m
+          annotations:
+            summary: A rendered episode card has waited {{ $value | humanizeDuration }} for review
+            description: >-
+              The review cron of media/card-agent runs every 30 minutes, so a job this old means Hermes
+              is failing on it. Read /opt/data/cron/output in the hermes container.
+          labels:
+            severity: warning
+
+        - alert: CardAgentWorkerDown
+          expr: |
+            up{job="card-agent"} == 0 or absent(up{job="card-agent"})
+          for: 30m
+          annotations:
+            summary: The card agent worker has been unreachable for 30 minutes
+            description: >-
+              No new episode gets a card while the worker is down. Check the pod with
+              kubectl -n media describe pod -l app.kubernetes.io/name=card-agent
+          labels:
+            severity: warning

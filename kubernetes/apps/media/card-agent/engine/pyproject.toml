@@ -1,0 +1,27 @@
+[project]
+name = "card-agent-engine"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "easyocr==1.7.2",
+  "fonttools==4.69.1",
+  "numpy==2.5.5",
+  "opencv-python-headless==4.14.0.94",
+  "pillow==13.0.0",
+  "pyyaml",
+  "rapidfuzz==3.14.7",
+  "torch==2.15.0",
+  "torchvision",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
