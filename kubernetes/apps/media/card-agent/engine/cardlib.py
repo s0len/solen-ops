@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import re
@@ -50,10 +51,24 @@ def probe(path):
             'duration': float(d['format'].get('duration') or 0)}
 
 
+TONEMAP = ('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.3:desat=0,'
+           'zscale=t=bt709:m=bt709:r=tv,format=yuv420p')
+
+
+@functools.lru_cache(maxsize=512)
+def is_hdr(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=color_transfer',
+                          '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=60).stdout.strip()
+    return out.split(',')[0] in ('smpte2084', 'arib-std-b67')
+
+
 def grab(path, t, out, width=1920, accurate=True):
-    vf = 'scale=trunc(iw*sar/2)*2:ih,setsar=1,bwdif=deint=interlaced'
-    if width:
-        vf += f",scale='min({width},iw)':-2:flags=lanczos"
+    if is_hdr(path):
+        vf = (f"scale='min({width},iw)':-2:flags=lanczos," if width else '') + TONEMAP
+    else:
+        vf = 'scale=trunc(iw*sar/2)*2:ih,setsar=1,bwdif=deint=interlaced'
+        if width:
+            vf += f",scale='min({width},iw)':-2:flags=lanczos"
     cmd = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '2']
     if not accurate:
         cmd += ['-noaccurate_seek']
