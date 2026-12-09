@@ -12,6 +12,7 @@ resources:
   - ./autobrr/ks.yaml
   - ./bazarr/ks.yaml
   - ./beets/ks.yaml
+  - ./card-agent/ks.yaml
   # - ./cross-seed/ks.yaml
   - ./dispatcharr/ks.yaml  # testing: PR #878 + #879 fixes
   - ./flaresolverr/ks.yaml

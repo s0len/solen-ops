@@ -31,7 +31,7 @@ spec:
           init:
             image: &image
               repository: ghcr.io/s0len/card-agent
-              tag: sha-PLACEHOLDER
+              tag: sha-06e4327@sha256:09197c31bb6fe4e24d686328daddaf53ce5518e0aaddd5cfaa463cd5c3a37496
             args: ["bash", "/opt/config-template/hermes-init.sh"]
             env:
               TZ: ${TIMEZONE}
