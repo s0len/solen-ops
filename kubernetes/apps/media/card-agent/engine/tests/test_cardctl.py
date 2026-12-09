@@ -84,11 +84,11 @@ class Titles(unittest.TestCase):
             self.assertEqual(titles.state(t), 'pending', t)
 
     def test_generic(self):
-        for t in ('Avsnitt 5', 'Episode 21', 'episod 3', 'Del 2'):
+        for t in ('Avsnitt 5', 'Episode 21', 'episod 3', 'Del 2', 'Episode One', 'Avsnitt åtta', 'episode twenty'):
             self.assertEqual(titles.state(t), 'generic', t)
 
     def test_real(self):
-        for t in ('Collapse', 'Episode 21: The Finale', 'Del av mig', 'Hanna Friberg', '1999'):
+        for t in ('Collapse', 'Episode 21: The Finale', 'Del av mig', 'Hanna Friberg', '1999', 'One Last Time', 'Part One of Two'):
             self.assertEqual(titles.state(t), 'ok', t)
 
     def test_nfc(self):

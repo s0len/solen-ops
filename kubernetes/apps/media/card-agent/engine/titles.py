@@ -2,7 +2,10 @@
 import re
 import unicodedata
 
-GENERIC_RE = re.compile(r'^(avsnitt|episod|episode|ep\.?|afsnit|jakso|folge|del|part|chapter)\s*\d+$', re.I)
+WORDS = ('one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|'
+         'eighteen|nineteen|twenty|ett|en|två|tre|fyra|fem|sex|sju|åtta|nio|tio|elva|tolv|tretton|fjorton|femton|sexton|'
+         'sjutton|arton|nitton|tjugo')
+GENERIC_RE = re.compile(r'^(avsnitt|episod|episode|ep\.?|afsnit|jakso|folge|del|part|chapter)\s*(\d+|(' + WORDS + r'))$', re.I)
 PENDING_RE = re.compile(r'^(tba|tbd|tbc|to be announced|n/?a)$', re.I)
 
 
