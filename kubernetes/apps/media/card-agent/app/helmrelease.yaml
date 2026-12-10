@@ -71,7 +71,7 @@ spec:
               PORT: &port 8080
               HOME: /opt/cards/home
               # shadow: cards go to Granska-kort/nya-avsnitt only. live: into Solen-artwork/cards plus a Drive sync.
-              CARDS_MODE: shadow
+              CARDS_MODE: live
               CARDS_EXCHANGE: /exchange
               CARDS_STATE: /state/state.json
               CARDS_WORK: /work
