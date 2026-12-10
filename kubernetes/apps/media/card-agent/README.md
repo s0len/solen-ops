@@ -35,13 +35,23 @@ Swedish TV stills get their channel logo (svt, TV4) painted out with LaMa, as th
   starts Poster Flow's **Sync to Drive** for Solen Artwork. Poster Flow's next workflow places and uploads them.
   On the switch, every shadow card still in `nya-avsnitt` is delivered; one you deleted is held instead.
 
+## Nightly IDarr
+
+In `live` mode the worker runs IDarr and then **Sync to Drive** for Solen Posters (target 0) and Solen Artwork
+(target 1) once a night at `CARDS_IDARR_AT` (00:40, before Poster Flow's 01:12 workflow). IDarr matches files by
+title and year and can rewrite a file's ids to another show (Monster (2022) became Monster High once). The worker
+diffs each run by inode: a file whose existing ids changed is renamed back and its title is added to IDarr's
+Ignored Titles before the sync. The result is in `cards-engine/agent/idarr.json`. If you are running IDarr
+yourself at that time, it tries again 15 minutes later. `CARDS_IDARR_NIGHTLY: "0"` turns it off.
+
 ## Where to look
 
 - `/posters/_maker/cards-engine/agent/`: `status.json`, `held.json` (needs a person), `waiting.json`,
   `new-shows.json`, `recent.json`. `touch run-now` there starts a cycle within a minute.
 - `kubectl -n media logs deploy/card-agent -c worker`
 - Hermes runs: `/opt/data/cron/output/` in the hermes container.
-- Alerts: `CardAgentHeartbeatStale`, `CardAgentReviewStuck`, `CardAgentWorkerDown`.
+- Alerts: `CardAgentHeartbeatStale`, `CardAgentReviewStuck`, `CardAgentWorkerDown`, `CardAgentIdarrStale`,
+  `CardAgentIdarrRelabel`.
 
 ## The login
 

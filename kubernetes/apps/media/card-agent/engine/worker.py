@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 import job
+import nightly
 import titles
 from cardlib import ENGINE_HOME, code
 
@@ -438,14 +439,30 @@ def mediux_row(name, url):
 
 
 SYNC = {'wanted': False, 'last': 0.0}
+NIGHTLY = {'thread': None}
 
 
 def request_sync():
     SYNC['wanted'] = True
 
 
+def nightly_running():
+    t = NIGHTLY['thread']
+    return bool(t and t.is_alive())
+
+
+def maybe_nightly():
+    if MODE == 'shadow' or E('CARDS_IDARR_NIGHTLY', '1') != '1' or nightly_running():
+        return
+    if not nightly.due(nightly.load(), dt.datetime.now().astimezone()):
+        return
+    log('idarr nightly: starting')
+    NIGHTLY['thread'] = threading.Thread(target=nightly.run, args=(log,), daemon=True)
+    NIGHTLY['thread'].start()
+
+
 def flush_sync():
-    if not SYNC['wanted'] or MODE == 'shadow' or time.time() - SYNC['last'] < 600:
+    if not SYNC['wanted'] or MODE == 'shadow' or time.time() - SYNC['last'] < 600 or nightly_running():
         return
     from sources import PosterFlow
     try:
@@ -632,6 +649,11 @@ def metrics_text():
     for k, v in sorted((METRICS.get('counts') or {}).items()):
         lines.append(f'card_agent_episodes{{status="{k}"}} {v}')
     lines.append(f'card_agent_shadow_mode {1 if MODE == "shadow" else 0}')
+    ni = nightly.load()
+    last = ni.get('last_success')
+    lines += ['# TYPE card_agent_idarr_last_success_timestamp_seconds gauge',
+              f"card_agent_idarr_last_success_timestamp_seconds {dt.datetime.fromisoformat(last).timestamp() if last else 0}",
+              '# TYPE card_agent_idarr_reverted gauge', f"card_agent_idarr_reverted {ni.get('reverted_count', 0)}"]
     return '\n'.join(lines) + '\n'
 
 
@@ -681,6 +703,7 @@ def serve():
         try:
             decisions()
             promote_shadow()
+            maybe_nightly()
             if time.time() >= next_cycle or trigger.exists() or has_retries():
                 if trigger.exists():
                     trigger.unlink(missing_ok=True)

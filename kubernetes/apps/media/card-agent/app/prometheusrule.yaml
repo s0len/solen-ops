@@ -44,3 +44,28 @@ spec:
               kubectl -n media describe pod -l app.kubernetes.io/name=card-agent
           labels:
             severity: warning
+
+        - alert: CardAgentIdarrStale
+          expr: |
+            card_agent_idarr_last_success_timestamp_seconds > 0
+              and time() - card_agent_idarr_last_success_timestamp_seconds > 180000
+          for: 30m
+          annotations:
+            summary: The nightly IDarr run has not finished cleanly for {{ $value | humanizeDuration }}
+            description: >-
+              media/card-agent runs IDarr and Sync to Drive for Solen Posters and Solen Artwork every night.
+              Read /posters/_maker/cards-engine/agent/idarr.json for the failing target and status.
+          labels:
+            severity: warning
+
+        - alert: CardAgentIdarrRelabel
+          expr: card_agent_idarr_reverted > 0
+          for: 5m
+          annotations:
+            summary: IDarr tried to move {{ $value }} file(s) to another show tonight
+            description: >-
+              The card agent renamed them back and added their titles to IDarr's Ignored Titles before the
+              Drive sync. The list is in /posters/_maker/cards-engine/agent/idarr.json. The alert clears
+              after the next clean night.
+          labels:
+            severity: warning

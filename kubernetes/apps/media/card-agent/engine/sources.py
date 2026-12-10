@@ -67,5 +67,20 @@ class PosterFlow:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read() or b'{}')
 
+    def get(self, path):
+        req = urllib.request.Request(f'{self.url}{path}', headers={'Authorization': f'Bearer {self.password}'})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b'{}')
+
     def sync_artwork_drive(self, target_index):
         return self.post('/api/jobs/idarr-sync', {'sync_target_index': target_index})
+
+    def idarr_run(self, target_index):
+        return self.post('/api/jobs/idarr', {'sync_target_index': target_index, 'sync_after_run': False})
+
+    def ignore_title(self, title, year, kind, target_index):
+        return self.post('/api/idarr/ignored-titles/add',
+                         {'title': title, 'year': year, 'type': kind, 'sync_target_index': target_index})
+
+    def job(self, job_id):
+        return self.get(f'/api/jobs/{job_id}')
