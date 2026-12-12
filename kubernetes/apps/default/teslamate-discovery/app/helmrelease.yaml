@@ -30,7 +30,7 @@ spec:
           app:
             image:
               repository: alpine
-              tag: "3.24"
+              tag: "3.25"
             command: ["sh", "-c"]
             args:
               - |
