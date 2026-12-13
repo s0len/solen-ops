@@ -34,7 +34,7 @@ spec:
           app:
             image: &image
               repository: ghcr.io/neptunehub/audiomuse-ai
-              tag: 3.8.0@sha256:7e75b8b3586bcd460da9028534ce8e8111f9591d5669961d0044596b64cb1547
+              tag: 3.8.2@sha256:9b4dae0e9ecc02f7130e9f7b7d2e255db4c3473e2d07da4badc95df4b8833322
             env:
               SERVICE_TYPE: flask
               TZ: ${TIMEZONE}
