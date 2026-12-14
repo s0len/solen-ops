@@ -5,9 +5,6 @@ name: Renovate
 on:
   push:
     branches: ["main"]
-    paths:
-      - .renovaterc.json5
-      - .renovate/**.json5
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -32,7 +29,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   main:

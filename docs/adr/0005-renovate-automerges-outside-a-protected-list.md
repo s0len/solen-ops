@@ -9,7 +9,7 @@ In the nine weeks before this decision Renovate opened about 48 changes a week a
 
 So minor, patch and digest updates now automerge through a pull request once CI is green, at most one per Renovate run. Releases whose datasource carries a date wait three days first; most ghcr images carry none and merge as soon as CI passes. The safety net for an ordinary app is the HelmRelease's wait and rollback plus the Flux alerts, the same net that caught every failure before.
 
-The decision started with a merge window of 07:00 to 22:00 Stockholm time. It was removed on 2026-12-14: GitHub starts the hourly schedule only two or three times a day, the runs that landed at night merged nothing, and 44 pull requests had queued up.
+The decision started with a merge window of 07:00 to 22:00 Stockholm time. It was removed on 2026-12-14: GitHub starts the hourly schedule only two or three times a day, the runs that landed at night merged nothing, and 44 pull requests had queued up. Since the same day every push to main starts a run, so a merge starts the next one and the queue drains one pull request at a time without waiting for the schedule.
 
 A Helm rollback restores manifests, not data, and some components take the whole cluster down at once. Those never automerge and arrive on Saturdays for a manual review: Nextcloud and its photo backup, CloudNativePG, Rook-Ceph, VolSync, kopiur, OpenEBS, Cilium, CoreDNS, Flux, Envoy Gateway with the Gateway API CRDs, external-dns, cert-manager, kanidm, External Secrets, Talos and Kubernetes, qBittorrent (private trackers whitelist client versions), and every major. The Hermes image stays manual as ADR-0003 decided.
 
