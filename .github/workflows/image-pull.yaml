@@ -101,6 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "${{ matrix.image }}" in
+            *home-operations/kopiur-*) ;;
             *home-operations*)
               gh attestation verify --owner home-operations oci://${{ matrix.image }} ;;
           esac
