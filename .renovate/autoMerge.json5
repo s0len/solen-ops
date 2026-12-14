@@ -1,7 +1,6 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   platformAutomerge: false,
-  automergeSchedule: ["* 7-21 * * *"],
   minimumReleaseAgeBehaviour: "timestamp-optional",
   packageRules: [
     {
