@@ -6,7 +6,7 @@ dependencies = [
   "easyocr==1.7.2",
   "fonttools==4.69.1",
   "numpy==2.5.5",
-  "opencv-python-headless==4.14.0.94",
+  "opencv-contrib-python-headless==5.1.0.95",
   "pillow==13.0.0",
   "pyyaml",
   "rapidfuzz==3.14.7",
@@ -16,6 +16,7 @@ dependencies = [
 
 [tool.uv]
 package = false
+exclude-dependencies = ["opencv-python-headless"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
