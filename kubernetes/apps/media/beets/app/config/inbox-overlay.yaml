@@ -1,0 +1,13 @@
+import:
+  log: /config/inbox/verbs.log
+  move: yes
+  copy: no
+  link: no
+  hardlink: no
+  write: yes
+  incremental: no
+  resume: no
+  quiet_fallback: asis
+  duplicate_action: skip
+ui:
+  color: no

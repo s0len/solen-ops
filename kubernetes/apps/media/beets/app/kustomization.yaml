@@ -12,9 +12,12 @@ configMapGenerator:
   - name: beets-import-configmap
     files:
       - ./config/import-overlay.yaml
+      - ./config/inbox-overlay.yaml
       - nightly-import.sh=./scripts/nightly-import.sh
       - chartpack-import.py=./scripts/chartpack-import.py
       - tagstyle.py=./scripts/tagstyle.py
+      - inbox-fetch.py=./scripts/inbox-fetch.py
+      - inbox-import.py=./scripts/inbox-import.py
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

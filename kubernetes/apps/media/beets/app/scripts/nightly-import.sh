@@ -20,6 +20,11 @@ TAGSTYLE_DIR=${BEETS_TAGSTYLE_DIR:-/config/tagstyle}
 # step reads it, to compare a pack with the library's tracks as they arrived.
 TAGSTYLE_CHANGES=$TAGSTYLE_DIR/andringar.tsv
 LIBRARY=${BEETS_LIBRARY:-/config/library.db}
+INBOX=${BEETS_INBOX:-/scripts/inbox-import.py}
+INBOX_ROOT=${BEETS_INBOX_ROOT:-/data/staging/inbox}
+INBOX_OVERLAY=${BEETS_INBOX_OVERLAY:-/config/inbox-overlay.yaml}
+INBOX_DIR=${BEETS_INBOX_DIR:-/config/inbox}
+INBOX_BUDGET=${BEETS_INBOX_BUDGET:-1800}
 
 # A torrent arrives in /data/torrents/music by being moved out of
 # /data/torrents/temp. The move is atomic per file, not per directory, so give
@@ -265,6 +270,44 @@ if [[ -x $CHARTPACK ]] || [[ -f $CHARTPACK ]]; then
     fi
 fi
 
+# Shared folders. inbox-fetch.py, in a job of its own, has copied what arrived
+# to $INBOX_ROOT/<name>/incoming; this files it in the library.
+inbox_failed=""
+inbox_imported=""
+INBOX_LINES=()
+if [[ -f $INBOX && -d $INBOX_ROOT ]]; then
+    for box in "$INBOX_ROOT"/*/; do
+        [[ -d ${box}incoming ]] || continue
+        box=${box%/}
+        box=${box##*/}
+        out=$(mktemp)
+        rc=0
+        timeout -k 60 "$((INBOX_BUDGET + 1200))" "$PYTHON" -u "$INBOX" --name "$box" \
+            --root "$INBOX_ROOT" --state-dir "$INBOX_DIR" --overlay "$INBOX_OVERLAY" \
+            --changes "$TAGSTYLE_CHANGES" --budget "$INBOX_BUDGET" --apply >"$out" 2>&1 &
+        child_pid=$!
+        wait "$child_pid" || rc=$?
+        child_pid=""
+        cat "$out" >>"$VERBOSE_LOG" 2>/dev/null
+        line=$(grep "^inkorg $box:" "$out" | tail -n 1)
+        if (( rc == 0 )) && [[ -n $line ]]; then
+            log "$line"
+            if [[ $line != "inkorg $box: inget nytt"* ]]; then
+                inbox_imported=1
+                INBOX_LINES+=("$line")
+                while IFS= read -r held; do
+                    INBOX_LINES+=("$held")
+                done < <(grep '^  VÄNTAR ' "$out" | head -5)
+            fi
+        else
+            inbox_failed="${inbox_failed:+$inbox_failed; }$box avslutade med $rc"
+            log "FEL inkorg: $box avslutade med $rc, se $VERBOSE_LOG"
+        fi
+        rm -f "$out"
+    done
+    [[ -n $inbox_imported ]] && style_new inkorg
+fi
+
 # Directories the classifier called chart packs must not also go through the
 # album loop: it cannot match them, and it would put every one of them into the
 # unmatched queue every single night.
@@ -428,6 +471,10 @@ unmatched=$(wc -l <"$UNMATCHED")
 
 say "$added nya spår, biblioteket har nu ${after_tracks:-?}"
 say "$total mappar: $processed importanrop, $collections samlingar, $charts chartpaket, $loose lösa spår, $settling väntar, $timedout avbrutna, $failed fel"
+if [[ -n $inbox_failed ]]; then
+    say "INKORGEN MISSLYCKADES: $inbox_failed"
+fi
+for line in "${INBOX_LINES[@]}"; do say "$line"; done
 # Up here because Pushover cuts the message at 1000 characters, and a styling
 # step that failed without anyone hearing of it is how the library drifts.
 if [[ -n $style_failed ]]; then
@@ -492,6 +539,11 @@ fi
 
 if [[ -n $chart_failed ]]; then
     notify "beets: chartpaketsteget failade" 1 "$SUMMARY"
+    exit 1
+fi
+
+if [[ -n $inbox_failed ]]; then
+    notify "beets: inkorgen failade" 1 "$SUMMARY"
     exit 1
 fi
 

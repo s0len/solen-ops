@@ -62,7 +62,7 @@ spec:
           ttlSecondsAfterFinished: 86400
           activeDeadlineSeconds: 18000
 
-        pod:
+        pod: &jobPod
           # The image ships abc as uid 911; only the s6 init remaps it to PUID,
           # and overriding the command skips that. Set the ids here instead, or
           # everything under /config is unwritable.
@@ -108,6 +108,46 @@ spec:
               limits:
                 memory: 6Gi
 
+      inbox:
+        type: cronjob
+        annotations:
+          reloader.stakater.com/auto: "true"
+
+        cronjob:
+          schedule: "30 5,12 * * *"
+          timeZone: ${TIMEZONE}
+          concurrencyPolicy: Forbid
+          successfulJobsHistory: 1
+          failedJobsHistory: 1
+          backoffLimit: 0
+          ttlSecondsAfterFinished: 86400
+          activeDeadlineSeconds: 3600
+
+        pod: *jobPod
+
+        containers:
+          app:
+            image:
+              repository: lscr.io/linuxserver/beets
+              tag: 2.12.0-ls339@sha256:1da97d79bc39a002ca32099ddf9e3a94a3f6809c9a661e079691701ecc1bf67e
+            command:
+              - /lsiopy/bin/python3
+              - -u
+              - /scripts/inbox-fetch.py
+            args:
+              - --src=/inbox/silvercheek
+              - --dest=/data/staging/inbox/silvercheek/incoming
+              - --ledger=/config/inbox/silvercheek-ledger.tsv
+              - --apply
+            env:
+              TZ: ${TIMEZONE}
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 512Mi
+
     defaultPodOptions:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -145,6 +185,26 @@ spec:
           - path: /scripts/tagstyle.py
             subPath: tagstyle.py
             readOnly: true
+          - path: /config/inbox-overlay.yaml
+            subPath: inbox-overlay.yaml
+            readOnly: true
+          - path: /scripts/inbox-fetch.py
+            subPath: inbox-fetch.py
+            readOnly: true
+          - path: /scripts/inbox-import.py
+            subPath: inbox-import.py
+            readOnly: true
+
+      inbox-silvercheek:
+        type: nfs
+        server: ${TRUENAS_IP}
+        path: /mnt/rust/cloud
+        advancedMounts:
+          inbox:
+            app:
+              - path: /inbox/silvercheek
+                subPath: data/silvercheek/files/Silvercheek Muzik
+                readOnly: true
 
       data:
         type: nfs
