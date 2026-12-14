@@ -56,7 +56,8 @@ def render_catalogue(destination: Path) -> Path:
         for path in CATALOGUE_FILES:
             shutil.copy(path, Path(staging) / path.name)
         subprocess.run(
-            ["docker", "run", "--rm", "-v", f"{staging}:/catalogue:ro",
+            ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+             "-v", f"{staging}:/catalogue:ro",
              "-v", f"{destination.parent}:/work", "--entrypoint", "sh", YQ_IMAGE,
              "-c", f"yq ea -o=json -I=0 '[.]' /catalogue/*.yaml > /work/{destination.name}"],
             check=True, capture_output=True,
