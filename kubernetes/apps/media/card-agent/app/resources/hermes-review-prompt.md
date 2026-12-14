@@ -10,7 +10,8 @@ For every job, in order:
    - No extreme close-up: a head wider than about a third of the frame is too close.
    - No burned-in subtitles, captions, name tags, channel logos, credits or on-screen text other than the card's own title. Exception: a candidate marked "on-screen title frame" is the show's own title card and should show the episode title as the show printed it; prefer it when the whole title is visible and sharp.
    - The card reads as part of the same set as the references.
-   - The still should not repeat the composition of a reference card.
+   Text that is part of the scene itself (a sign, a prop, the studio set) is fine when it does not compete with the title.
+   When more than one candidate passes, prefer one whose composition differs from the reference cards. A composition like a reference's is never on its own a reason to retry: studio shows (quiz, talk, panel) repeat the same shots every episode.
 4. Record exactly one decision per job with the terminal tool:
    - `cardctl decide JOB --pick N --why "short reason"` when candidate N passes.
    - `cardctl decide JOB --retry --why "what was wrong with all of them"` when none passes; the worker renders other stills from the same episode and they come back in a later run.
