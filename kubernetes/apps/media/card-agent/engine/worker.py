@@ -624,6 +624,7 @@ def publish_status():
     oldest = min((json.loads(p.read_text())['created'] for p in pend), default=None)
     METRICS['pending_oldest'] = (now() - dt.datetime.fromisoformat(oldest)).total_seconds() if oldest else 0
     METRICS['counts'] = counts
+    METRICS['held'] = pick('held')
     hb = EXCHANGE / 'heartbeat'
     METRICS['heartbeat'] = hb.stat().st_mtime if hb.exists() else 0
     status = {'mode': MODE, 'updated': iso(), 'last_cycle': iso(dt.datetime.fromtimestamp(METRICS['last_cycle'], dt.timezone.utc)) if METRICS['last_cycle'] else None,
@@ -639,6 +640,10 @@ def publish_status():
         log('status write failed:', ex)
 
 
+def label_value(v):
+    return str(v or '').replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+
+
 def metrics_text():
     lines = ['# TYPE card_agent_last_cycle_timestamp_seconds gauge', f"card_agent_last_cycle_timestamp_seconds {METRICS['last_cycle']}",
              '# TYPE card_agent_hermes_heartbeat_timestamp_seconds gauge', f"card_agent_hermes_heartbeat_timestamp_seconds {METRICS.get('heartbeat', 0)}",
@@ -649,6 +654,10 @@ def metrics_text():
     for k, v in sorted((METRICS.get('counts') or {}).items()):
         lines.append(f'card_agent_episodes{{status="{k}"}} {v}')
     lines.append(f'card_agent_shadow_mode {1 if MODE == "shadow" else 0}')
+    lines.append('# TYPE card_agent_held_episode gauge')
+    for r in METRICS.get('held') or []:
+        labels = ','.join(f'{k}="{label_value(r.get(k))}"' for k in ('key', 'show', 'code', 'title', 'reason'))
+        lines.append(f"card_agent_held_episode{{{labels}}} {r.get('held_at_epoch') or 1}")
     ni = nightly.load()
     last = ni.get('last_success')
     lines += ['# TYPE card_agent_idarr_last_success_timestamp_seconds gauge',

@@ -44,6 +44,19 @@ diffs each run by inode: a file whose existing ids changed is renamed back and i
 Ignored Titles before the sync. The result is in `cards-engine/agent/idarr.json`. If you are running IDarr
 yourself at that time, it tries again 15 minutes later. `CARDS_IDARR_NIGHTLY: "0"` turns it off.
 
+## Held episodes
+
+An episode is held when the reviewer finds no good still after three rounds, flags the still as belonging to
+another show or episode, or the worker cannot render it. It then gets no card until a person acts, and
+`CardAgentEpisodeHeld` goes to Pushover (not to the alert agent) with the show, the episode and the reason. Open
+the last round in `/exchange/done/<job>` (only the last one is kept) and either:
+
+- deliver a candidate: in the worker container,
+  `mv /exchange/done/<job> /exchange/pending/<job> && cardctl decide <job> --pick N --why "..."`. The worker
+  delivers it and starts the Drive sync;
+- or let the agent render it again: republish the show's recipe (`recipe.py publish`), which releases every
+  held episode of that show. Fix the cause first when the episode file itself is wrong.
+
 ## Where to look
 
 - `/posters/_maker/cards-engine/agent/`: `status.json`, `held.json` (needs a person), `waiting.json`,
@@ -51,7 +64,7 @@ yourself at that time, it tries again 15 minutes later. `CARDS_IDARR_NIGHTLY: "0
 - `kubectl -n media logs deploy/card-agent -c worker`
 - Hermes runs: `/opt/data/cron/output/` in the hermes container.
 - Alerts: `CardAgentHeartbeatStale`, `CardAgentReviewStuck`, `CardAgentWorkerDown`, `CardAgentIdarrStale`,
-  `CardAgentIdarrRelabel`.
+  `CardAgentIdarrRelabel`, `CardAgentEpisodeHeld`.
 
 ## The login
 
