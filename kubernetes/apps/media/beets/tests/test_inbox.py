@@ -8,15 +8,19 @@ config loads no metadata plugin, so an album import falls back to the tags the
 files came with, which is the same path a real import takes when nothing matches.
 """
 
+import hashlib
+import importlib.util
 import os
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 
 import mutagen
+import mutagen.mp4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "app")
@@ -66,6 +70,65 @@ def audio(path, seconds, **tags):
             f[key] = str(value)
         f.save()
     return path
+
+
+def box(kind, payload):
+    return struct.pack(">I4s", len(payload) + 8, kind) + payload
+
+
+def bought(path, name, account):
+    """Mark a file the way the iTunes Store does: three tags, and a record in the sample entry."""
+    f = mutagen.mp4.MP4(path)
+    f["apID"], f["ownr"], f["purd"] = [account], [name], ["2026-12-11 16:17:49"]
+    f.save()
+    with open(path, "rb") as fh:
+        data = bytearray(fh.read())
+    record = box(b"pinf", box(b"frma", b"mp4a") + box(b"schi", (
+        box(b"user", b"\x12\x34\x56\x78") + box(b"name", name.encode().ljust(256, b"\0"))
+    )))
+    parents, start, end = [], 0, len(data)
+    for kind in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"):
+        pos = start
+        while struct.unpack(">4s", data[pos + 4:pos + 8])[0] != kind:
+            pos += struct.unpack(">I", data[pos:pos + 4])[0]
+            assert pos < end, kind
+        parents.append(pos)
+        start, end = pos + 8, pos + struct.unpack(">I", data[pos:pos + 4])[0]
+    assert data.find(b"mdat") < parents[0], "the fixture needs its sample data before moov"
+    entry = start + 8
+    size, kind = struct.unpack(">I4s", data[entry:entry + 8])
+    assert kind == b"mp4a", kind
+    data[entry + size:entry + size] = record
+    for pos in parents + [entry]:
+        grown = struct.unpack(">I", data[pos:pos + 4])[0] + len(record)
+        data[pos:pos + 4] = struct.pack(">I", grown)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return path
+
+
+def sound(path):
+    """A hash of the audio packets alone, whatever surrounds them."""
+    run = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    assert not run.stderr, run.stderr
+    return run.stdout.strip()
+
+
+def whole(path):
+    with open(path, "rb") as fh:
+        return hashlib.md5(fh.read()).hexdigest()
+
+
+def inbox_module():
+    spec = importlib.util.spec_from_file_location(
+        "inbox_import", os.path.join(SCRIPTS, "inbox-import.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and os.path.exists(BEET), "needs ffmpeg and beets")
@@ -209,7 +272,8 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn(
             "inkorg demo: 10 importerade (5 i 1 nya album, 4 i 1 befintliga, 1 lösa),"
-            " 0 fanns redan, 0 uppgraderade, 0 väntar på dig, 1 liknar spår som redan finns",
+            " 0 fanns redan, 0 uppgraderade, 0 väntar på dig, 1 liknar spår som redan finns,"
+            " 1 äldre spår fick utgivningsdatum",
             run.stdout,
         )
 
@@ -232,6 +296,14 @@ class InboxTest(unittest.TestCase):
         joined = mutagen.File(os.path.join(folder, "06 - The Christmas Song.mp3"), easy=True)
         self.assertEqual(joined["albumartist"], ["Chris Isaak"])
         self.assertEqual(joined["date"][0][:4], "2004")
+        inbox = inbox_module()
+        self.assertEqual(
+            {inbox.release_seen(os.path.join(folder, n)) for n in os.listdir(folder)}, {"2004"}
+        )
+        for name in ("03 - Santa Claus Is Coming To Town.mp3", "06 - The Christmas Song.mp3"):
+            tags = mutagen.File(os.path.join(folder, name)).tags
+            self.assertEqual([str(t) for t in tags["TDRL"].text], ["2004"])
+            self.assertEqual([str(t) for t in tags["TDRC"].text], ["2004"])
 
         trion = self.db("SELECT COUNT(*), COUNT(DISTINCT album_id) FROM items WHERE albumartist = 'Franska Trion'")
         self.assertEqual(trion, [(5, 1)])
@@ -300,6 +372,98 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(self.db("SELECT COUNT(*) FROM items"), [(4,)])
         with open(self.path("config/upgrades.tsv")) as fh:
             self.assertEqual(len(fh.readlines()), 3)
+
+    def test_an_album_of_mixed_formats_stays_one_album(self):
+        """New tracks take the release date their album shows; the older files are left alone."""
+        self.christmas_library()
+        for n in (1, 2):
+            self.seed(f"0{n} F{n}.flac", 3 + n, artist="Artist F", albumartist="Artist F",
+                      album="Album F", title=f"F{n}", tracknumber=n, date="2010-05-01")
+        self.seed("01 M1.mp3", 6, artist="Artist M", albumartist="Artist M",
+                  album="Album M", title="M1", tracknumber=1, date=1999)
+        self.import_seed()
+        con = sqlite3.connect(self.path("config/library.db"))
+        con.execute("UPDATE albums SET mb_albumid = 'mbid-m' WHERE album = 'Album M'")
+        con.execute("UPDATE items SET mb_albumid = 'mbid-m' WHERE album = 'Album M'")
+        con.commit()
+        con.close()
+        for n in (1, 2):
+            written = mutagen.File(self.path(f"musik/Artist F/Album F (2010)/0{n} - F{n}.flac"))
+            written["year"] = "2010"
+            written.save()
+        older = {n: whole(self.path("musik", n)) for n in self.files("musik")}
+        self.assertEqual(len(older), 5)
+
+        self.share("03 F3.m4a", 9, artist="Artist F", album="Album F", title="F3", tracknumber=3)
+        self.share("11 Ring Out.mp3", 10, artist="Jethro Tull",
+                   album="The Jethro Tull Christmas Album", title="Ring Out", tracknumber=11)
+        self.share("02 M2.m4a", 11, artist="Artist M", album="Album M", title="M2", tracknumber=2)
+        self.fetch("--quiet-minutes", "0", "--apply")
+        run = self.run_import("--apply")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("3 i 3 befintliga", run.stdout)
+        self.assertNotIn("äldre spår fick", run.stdout)
+        self.assertNotIn("VARNING", run.stdout)
+        self.assertEqual({n: whole(self.path("musik", n)) for n in older}, older)
+
+        inbox = inbox_module()
+        seen = {n: inbox.release_seen(self.path("musik", n)) for n in self.files("musik")}
+        by_album = {}
+        for name, value in seen.items():
+            by_album.setdefault(name.split(os.sep)[1], set()).add(value)
+        self.assertEqual(by_album["Album F (2010)"], {"2010"})
+        self.assertEqual(by_album["The Jethro Tull Christmas Album (2003)"], {"2003"})
+        self.assertEqual(by_album["Album M (1999)"], {"", "1999"})
+        key = "----:com.apple.iTunes:RELEASEDATE"
+        f3 = mutagen.File(self.path("musik/Artist F/Album F (2010)/03 - F3.m4a"))
+        self.assertEqual(f3.tags["\xa9day"], ["2010-05-01"])
+        self.assertEqual([bytes(v) for v in f3.tags[key]], [b"2010"])
+        ring = self.path("musik/Jethro Tull/The Jethro Tull Christmas Album (2003)/11 - Ring Out.mp3")
+        self.assertEqual([str(t) for t in mutagen.File(ring).tags["TDRL"].text], ["2003"])
+        m2 = mutagen.File(self.path("musik/Artist M/Album M (1999)/02 - M2.m4a"))
+        self.assertNotIn(key, m2.tags)
+
+    def test_who_bought_a_file_does_not_reach_the_library(self):
+        self.christmas_library()
+        plain = self.share("01 Plain.m4a", 4, artist="Artist P", album="Album P", title="Plain",
+                           tracknumber=1)
+        store = bought(
+            self.share("02 Bought.m4a", 5, artist="Artist P", album="Album P", title="Bought",
+                       tracknumber=2),
+            "Test Buyer", "buyer@example.com",
+        )
+        with open(store, "rb") as fh:
+            raw = fh.read()
+        self.assertIn(b"Test Buyer", raw)
+        self.assertIn(b"pinf", raw)
+        self.assertGreater(mutagen.File(store).info.length, 4)
+        before = {plain: (whole(plain), sound(plain)), store: (whole(store), sound(store))}
+
+        inbox = inbox_module()
+        copy = shutil.copy(plain, self.path("plain-copy.m4a"))
+        self.assertFalse(inbox.scrub_purchase(copy))
+        self.assertEqual(whole(copy), before[plain][0])
+
+        self.fetch("--quiet-minutes", "0", "--apply")
+        run = self.run_import("--apply")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("köparuppgifter borttagna ur 1 filer", run.stdout)
+        self.assertIn("2 lösa", run.stdout)
+        self.assertEqual({p: (whole(p), sound(p)) for p in before}, before)
+
+        folder = self.path("musik/Artist P/Album P")
+        self.assertEqual(sorted(os.listdir(folder)), ["01 - Plain.m4a", "02 - Bought.m4a"])
+        filed = os.path.join(folder, "02 - Bought.m4a")
+        with open(filed, "rb") as fh:
+            raw = fh.read()
+        for trace in (b"Test Buyer", b"buyer@example.com", b"pinf", b"2026-12-11"):
+            self.assertNotIn(trace, raw)
+        tags = mutagen.File(filed).tags
+        for key in ("apID", "ownr", "purd"):
+            self.assertNotIn(key, tags)
+        self.assertEqual(tags["\xa9nam"], ["Bought"])
+        self.assertEqual(sound(filed), before[store][1])
+        self.assertEqual(sound(os.path.join(folder, "01 - Plain.m4a")), before[plain][1])
 
 
 if __name__ == "__main__":

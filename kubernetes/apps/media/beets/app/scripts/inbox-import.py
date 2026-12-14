@@ -8,8 +8,10 @@ What a file becomes is decided by its album tag:
 
   an album the library already has   the track joins that album. It takes the
                                      album's own fields, so it is filed and
-                                     shown with its siblings, and nothing that
-                                     was already there is touched.
+                                     shown with its siblings. What was already
+                                     there keeps its tags and its path, bar a
+                                     release date where Navidrome needs one to
+                                     show the album as one (see Runner.unify).
   a new album, four tracks or more   beets imports it against MusicBrainz and
                                      falls back to the tags it came with.
   anything smaller                   imported with the tags it came with, the
@@ -20,6 +22,9 @@ What a file becomes is decided by its album tag:
 The duplicate test, its two-second window and the upgrade rule are
 chartpack-import.py's, loaded from the file beside this one, so the two
 importers agree on what "the same recording" means.
+
+A file bought from the iTunes Store names its buyer. That is removed from the
+copy before it reaches the library; the upload itself is never written to.
 
 Without --apply it only prints the plan.
 """
@@ -33,11 +38,13 @@ import re
 import shutil
 import signal
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
 
 import mutagen
+from mutagen import id3, mp4
 
 
 def _sibling(name):
@@ -95,6 +102,170 @@ def read(path):
 
 def quality(tags):
     return (cp.lossless(tags["format"]), tags["bitrate"])
+
+
+PURCHASE_TAGS = ("apID", "ownr", "purd")
+BOXES = (b"moov", b"trak", b"mdia", b"minf", b"stbl")
+SOUND_ENTRY = {0: 28, 1: 44, 2: 64}
+
+
+def atoms(fh, start, end):
+    """(type, offset, size, header size) of each MP4 atom between two offsets."""
+    pos = start
+    while pos + 8 <= end:
+        fh.seek(pos)
+        size, kind = struct.unpack(">I4s", fh.read(8))
+        header = 8
+        if size == 1:
+            size, header = struct.unpack(">Q", fh.read(8))[0], 16
+        elif size == 0:
+            size = end - pos
+        if size < header or pos + size > end:
+            return
+        yield kind, pos, size, header
+        pos += size
+
+
+def purchase_records(fh, start, end):
+    """Where the iTunes Store wrote who bought a file: (offset, size) of each record.
+
+    It is a pinf atom inside the sound sample entry, beside the codec's own
+    setup, which no tag library reads or writes.
+    """
+    found = []
+    for kind, pos, size, header in list(atoms(fh, start, end)):
+        if kind in BOXES:
+            found += purchase_records(fh, pos + header, pos + size)
+        elif kind == b"stsd":
+            for _, entry, entry_size, entry_header in list(atoms(fh, pos + header + 8, pos + size)):
+                fh.seek(entry + entry_header + 8)
+                fixed = SOUND_ENTRY.get(struct.unpack(">H", fh.read(2))[0])
+                if fixed is None:
+                    continue
+                children = atoms(fh, entry + entry_header + fixed, entry + entry_size)
+                found += [(at, n) for child, at, n, _ in list(children) if child == b"pinf"]
+    return found
+
+
+def scrub_purchase(path):
+    """Remove the buyer's name, account and purchase date from an iTunes purchase.
+
+    The record in the sample entry is overwritten where it lies, as free space
+    of the same size, so no offset in the file moves. True if anything was there.
+    """
+    removed = False
+    f = mp4.MP4(path)
+    had = [key for key in PURCHASE_TAGS if f.tags is not None and key in f.tags]
+    for key in had:
+        del f.tags[key]
+    if had:
+        f.save()
+        removed = True
+    with open(path, "r+b") as fh:
+        for at, size in purchase_records(fh, 0, os.path.getsize(path)):
+            fh.seek(at + 4)
+            fh.write(b"free" + bytes(size - 8))
+            removed = True
+    return removed
+
+
+RELEASED = ("tdrl", "releasedate", "©day", "wm/year", "year")
+RECORDED = ("tdrc", "date", "recordingdate", "icrd", "record date")
+ORIGINAL = (
+    "tdor", "originaldate", "wm/originalreleasetime", "tory", "originalyear",
+    "wm/originalreleaseyear", "origyear",
+)
+ITUNES = "----:com.apple.iTunes:"
+
+
+def date_tags(path):
+    """A file's text tags under the lower-cased names Navidrome looks them up by."""
+    tags = getattr(mutagen.File(path), "tags", None)
+    found = collections.defaultdict(list)
+    for key, value in (tags.items() if tags is not None else ()):
+        name = key.lower()
+        if isinstance(tags, id3.ID3):
+            if not isinstance(value, id3.TextFrame):
+                continue
+            name = (value.desc if value.FrameID == "TXXX" else value.FrameID).lower()
+            value = [str(v) for v in value.text]
+        elif name.startswith(ITUNES.lower()):
+            name = name[len(ITUNES):]
+            value = [bytes(v).decode("utf-8", "replace") for v in value]
+        if isinstance(value, list):
+            found[name] += [v for v in value if isinstance(v, str)]
+    found["date"] += found.get("©day", [])
+    return found
+
+
+def as_date(value):
+    """A date as Navidrome reads one: a year at least, else nothing."""
+    value = value.strip()
+    year = re.search(r"[12]\d\d\d", value)
+    if len(value) < 4 or not year:
+        return ""
+    if len(value) < 5:
+        return year.group(0)
+    value = value[:10]
+    for shape, mask in ((r"\d{4}-\d\d-\d\d", "%Y-%m-%d"), (r"\d{4}-\d\d", "%Y-%m")):
+        if re.fullmatch(shape, value):
+            try:
+                time.strptime(value, mask)
+                return value
+            except ValueError:
+                pass
+    return year.group(0)
+
+
+def release_seen(path):
+    """The release date Navidrome 0.65 gives a file.
+
+    The first that holds a date of TDRL, RELEASEDATE, the MP4 day atom and a
+    YEAR comment; failing those the recording date, if the file also has an
+    original date that is not later.
+    """
+    tags = date_tags(path)
+
+    def first(names):
+        return next((d for n in names for d in map(as_date, tags.get(n, ())) if d), "")
+
+    released, recorded, original = first(RELEASED), first(RECORDED), first(ORIGINAL)
+    if original and not released and recorded >= original:
+        return recorded
+    return released
+
+
+def set_release(path, value):
+    """Write a release date where Navidrome looks first, in a tag beets leaves alone."""
+    f = mutagen.File(path)
+    if isinstance(f.tags, id3.ID3):
+        if f.tags.version >= (2, 4, 0):
+            f.tags.setall("TDRL", [id3.TDRL(encoding=3, text=[value])])
+            f.save()
+        else:
+            f.tags.setall(
+                "TXXX:RELEASEDATE", [id3.TXXX(encoding=1, desc="RELEASEDATE", text=[value])]
+            )
+            f.tags.update_to_v23()
+            f.save(v2_version=3)
+    elif isinstance(f.tags, mp4.MP4Tags):
+        f.tags[ITUNES + "RELEASEDATE"] = [
+            mp4.MP4FreeForm(value.encode(), dataformat=mp4.AtomDataType.UTF8)
+        ]
+        f.save()
+    elif f.tags is not None:
+        f.tags["RELEASEDATE"] = [value]
+        f.save()
+    else:
+        raise ValueError("filen har inga taggar att skriva i")
+
+
+def own_inode(path):
+    """Give a file that shares its inode a copy of its own before it is written to."""
+    if os.stat(path).st_nlink > 1:
+        tmp = path + ".inbox-tmp"
+        shutil.copy2(path, tmp)
+        os.replace(tmp, path)
 
 
 def collect(incoming, quiet_seconds):
@@ -400,6 +571,7 @@ class Runner:
         self.base = os.path.join(args.root, args.name)
         self.count = collections.Counter()
         self.albums = collections.Counter()
+        self.joined = collections.defaultdict(set)
         self.held_lines = []
         self.stamp = time.strftime("%F %T")
         os.makedirs(args.state_dir, exist_ok=True)
@@ -457,6 +629,9 @@ class Runner:
             )
         os.remove(e["src"])
         self.record(e, "uppgraderad", f"{old['path']}: {was} -> {now}")
+        item = self.lib.get_item(old["id"])
+        if item is not None and item.album_id:
+            self.joined[item.album_id].add(item.id)
 
     def join(self, e):
         from beets import library as beetslib
@@ -487,7 +662,62 @@ class Runner:
             self.hold(e, f"kunde inte läggas till i album {album.id}: {error}", os.fsdecode(item.path))
             return
         self.albums["join", album.id] += 1
+        self.joined[album.id].add(item.id)
         self.record(e, "kompletterade", f"album {album.id}: {os.fsdecode(item.path)}")
+
+    def unify(self, album_id, new_ids=None):
+        """Give an album's tracks one release date, so that Navidrome shows one album.
+
+        Navidrome keys an album without a MusicBrainz id on its release date as
+        well, and finds that date in a different tag for every format: tracks
+        beets holds as one album come out as two. The new tracks follow the
+        older ones. An older track is written to only when it has no release
+        date at all and a new one cannot be without. new_ids None: all are new.
+        """
+        album = self.lib.get_album(album_id)
+        if album is None or album.mb_albumid:
+            return
+        items = list(album.items())
+        try:
+            seen = {i.id: release_seen(os.fsdecode(i.path)) for i in items}
+        except Exception as error:
+            print(f"  VARNING kunde inte läsa utgivningsdatum i album {album_id}: {error}")
+            return
+        if len(set(seen.values())) < 2:
+            return
+        new_ids = set(seen) if new_ids is None else new_ids & set(seen)
+        older = collections.Counter(v for i, v in seen.items() if i not in new_ids)
+        target = older.most_common(1)[0][0] if older else ""
+        if older and all(seen[i] == target for i in new_ids):
+            return
+        if not target:
+            dated = collections.Counter(seen[i] for i in new_ids if seen[i])
+            if not dated:
+                return
+            target = dated.most_common(1)[0][0]
+        name = f"album {album_id}: {album.albumartist} — {album.album}"
+        touched = 0
+        for item in items:
+            old = item.id not in new_ids
+            if seen[item.id] == target or (old and seen[item.id]):
+                continue
+            path = os.fsdecode(item.path)
+            try:
+                if old:
+                    own_inode(path)
+                set_release(path, target)
+                seen[item.id] = release_seen(path)
+                item.mtime = item.current_mtime()
+                item.store()
+            except Exception as error:
+                print(f"  VARNING kunde inte sätta utgivningsdatum på {path}: {error}")
+                continue
+            touched += old
+        if touched:
+            self.count["utgivningsdatum"] += touched
+            print(f"  utgivningsdatum {target} satt på {touched} äldre spår i {name}")
+        if len({seen[i] for i in new_ids} | {target}) > 1:
+            print(f"  VARNING {name} kan visas som flera album i Navidrome")
 
     def retag(self, e, path, loose):
         """Write the album artist, and the library's spelling of the artist, onto the copy."""
@@ -517,6 +747,7 @@ class Runner:
             staged.append((e, path))
 
         key_value = f"{key[0]}/{key[1]}"
+        before, _ = newest_album(self.args.library, key_value)
         cmd = [BEET, "-c", self.args.overlay, "import", "-q"]
         if kind == "loose":
             cmd.append("-A")
@@ -539,7 +770,9 @@ class Runner:
         if rc != 0 and not outcome:
             outcome = f"beets avslutade med {rc}"
 
-        _, matched = newest_album(self.args.library, key_value)
+        created, matched = newest_album(self.args.library, key_value)
+        if created is not None and created != before:
+            self.unify(created)
         how = "som det kom"
         if kind == "album" and matched:
             how = "MusicBrainz"
@@ -560,11 +793,20 @@ class Runner:
 
     def run(self, entries):
         by_action = collections.defaultdict(list)
+        scrubbed = 0
         for e in entries:
+            if e["action"] in ("upgrade", "join", "album", "loose") and e["src"].lower().endswith(".m4a"):
+                try:
+                    scrubbed += scrub_purchase(e["src"])
+                except Exception as error:
+                    e["action"], e["late"] = "held", True
+                    e["why"] = f"köparuppgifterna gick inte att ta bort: {error}"
             by_action[e["action"]].append(e)
+        if scrubbed:
+            print(f"  köparuppgifter borttagna ur {scrubbed} filer")
 
         for e in by_action["held"]:
-            self.hold(e, e["why"], planned=True)
+            self.hold(e, e["why"], planned=not e.get("late"))
         for e in by_action["dup"]:
             os.remove(e["src"])
             self.record(e, "fanns", e["old"]["path"] if e.get("old") else e["why"])
@@ -572,6 +814,8 @@ class Runner:
             self.upgrade(e)
         for e in by_action["join"]:
             self.join(e)
+        for album_id, ids in sorted(self.joined.items()):
+            self.unify(album_id, ids)
 
         left = 0
         for kind in ("album", "loose"):
@@ -685,6 +929,8 @@ def main():
     alike = sum(1 for e in entries if e.get("similar"))
     if alike:
         summary += f", {alike} liknar spår som redan finns"
+    if c["utgivningsdatum"]:
+        summary += f", {c['utgivningsdatum']} äldre spår fick utgivningsdatum"
     if left:
         summary += f", {left} kvar till nästa körning"
     if waiting:
