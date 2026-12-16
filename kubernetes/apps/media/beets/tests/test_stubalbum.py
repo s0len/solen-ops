@@ -53,6 +53,18 @@ class RuleTest(unittest.TestCase):
             plugin.attach(object())
         self.assertIn("kunde inte kopplas in", logs.records[0].getMessage())
 
+    def test_lossless_only_beats_lossy_only(self):
+        rule = plugin_module().lossless_over_lossy
+        self.assertTrue(rule({"MP3"}, {"FLAC"}))
+        self.assertTrue(rule({"MP3", "AAC"}, {"FLAC"}))
+        self.assertTrue(rule({"AAC"}, {"ALAC"}))
+        self.assertFalse(rule({"MP3", "FLAC"}, {"FLAC"}))
+        self.assertFalse(rule({"FLAC"}, {"FLAC"}))
+        self.assertFalse(rule({"MP3"}, {"MP3"}))
+        self.assertFalse(rule({"MP3"}, {"FLAC", "MP3"}))
+        self.assertFalse(rule(set(), {"FLAC"}))
+        self.assertFalse(rule({"MP3"}, set()))
+
     def test_half_is_the_line(self):
         rule = plugin_module().only_loose_tracks
         self.assertTrue(rule(1, 11))
@@ -150,10 +162,37 @@ class StubAlbumTest(unittest.TestCase):
         self.assertEqual(self.count("albums"), 1)
 
     def test_more_than_half_counts_as_having_it(self):
-        self.already_there("most", range(1, 7))
+        self.already_there("most", range(1, 7), ".flac")
         out = self.nightly(self.folder("album", range(1, 12)))
         self.assertIn("stubalbum: finns redan", out)
         self.assertEqual(self.count("items"), 6)
+
+    def test_a_lossless_album_comes_in_beside_the_lossy_one(self):
+        self.already_there("mp3", range(1, 12))
+        out = self.nightly(self.folder("flac", range(1, 12)))
+        self.assertIn("stubalbum: förlustfri kopia tas in", out)
+        self.assertIn("(11 spår, biblioteket har 11 i MP3)", out)
+        self.assertEqual(self.formats(), {"MP3": 11, "FLAC": 11})
+        self.assertEqual(self.count("albums"), 2)
+
+    def test_a_shorter_lossless_edition_comes_in_too(self):
+        self.already_there("deluxe", range(1, 20))
+        out = self.nightly(self.folder("standard", range(1, 13)))
+        self.assertIn("(12 spår, biblioteket har 19 i MP3)", out)
+        self.assertEqual(self.formats(), {"MP3": 19, "FLAC": 12})
+
+    def test_a_lossy_album_does_not_come_in_beside_a_lossy_one(self):
+        self.already_there("mp3", range(1, 12))
+        out = self.nightly(self.folder("m4a", range(1, 12), ".m4a"))
+        self.assertIn("stubalbum: finns redan", out)
+        self.assertEqual(self.formats(), {"MP3": 11})
+
+    def test_a_second_lossless_copy_stays_out_once_one_is_in(self):
+        self.already_there("mp3", range(1, 12))
+        self.nightly(self.folder("flac", range(1, 12)))
+        out = self.nightly(self.folder("flac-again", range(1, 12)))
+        self.assertIn("(11 spår, biblioteket har 22)", out)
+        self.assertEqual(self.formats(), {"MP3": 11, "FLAC": 11})
 
     def test_loose_tracks_in_several_albums_are_counted_together(self):
         self.already_there("a", [1, 2])

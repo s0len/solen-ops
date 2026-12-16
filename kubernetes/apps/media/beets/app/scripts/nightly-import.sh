@@ -472,9 +472,10 @@ unmatched=$(wc -l <"$UNMATCHED")
 say "$added nya spår, biblioteket har nu ${after_tracks:-?}"
 say "$total mappar: $processed importanrop, $collections samlingar, $charts chartpaket, $loose lösa spår, $settling väntar, $timedout avbrutna, $failed fel"
 stub_in=$(grep -c '^stubalbum: hela albumet tas in: ' "$VERBOSE_LOG" 2>/dev/null) || stub_in=0
+stub_up=$(grep -c '^stubalbum: förlustfri kopia tas in: ' "$VERBOSE_LOG" 2>/dev/null) || stub_up=0
 stub_had=$(grep -c '^stubalbum: finns redan: ' "$VERBOSE_LOG" 2>/dev/null) || stub_had=0
-if (( stub_in + stub_had > 0 )); then
-    say "dubbletter: $stub_in hela album togs in (biblioteket hade bara lösa spår), $stub_had fanns redan"
+if (( stub_in + stub_up + stub_had > 0 )); then
+    say "dubbletter: $stub_in hela album togs in över lösa spår, $stub_up förlustfria bredvid en sämre kopia, $stub_had fanns redan"
 fi
 if grep -qE '^stubalbum: kunde inte kopplas in|error loading plugin stubalbum' "$VERBOSE_LOG" 2>/dev/null; then
     say "VARNING: stubalbum laddades inte, hela album hoppas över när biblioteket har lösa spår av dem"
