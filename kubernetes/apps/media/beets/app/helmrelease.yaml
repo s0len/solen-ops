@@ -194,6 +194,9 @@ spec:
           - path: /scripts/inbox-import.py
             subPath: inbox-import.py
             readOnly: true
+          - path: /scripts/beetsplug/stubalbum.py
+            subPath: stubalbum.py
+            readOnly: true
 
       inbox-silvercheek:
         type: nfs

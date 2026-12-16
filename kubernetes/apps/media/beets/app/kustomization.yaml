@@ -18,6 +18,7 @@ configMapGenerator:
       - tagstyle.py=./scripts/tagstyle.py
       - inbox-fetch.py=./scripts/inbox-fetch.py
       - inbox-import.py=./scripts/inbox-import.py
+      - stubalbum.py=./scripts/stubalbum.py
 generatorOptions:
   disableNameSuffixHash: true
   annotations:
