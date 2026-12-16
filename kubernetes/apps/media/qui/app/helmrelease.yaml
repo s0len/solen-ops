@@ -31,7 +31,7 @@ spec:
               TZ: ${TIMEZONE}
               QUI__HOST: 0.0.0.0
               QUI__PORT: &port 80
-              QUI__LOG_LEVEL: INFO
+              QUI__LOG_LEVEL: DEBUG
               QUI__SESSION_COOKIE_SECURE: true
               QUI__DISABLE_SELF_UPDATE: true
               QUI__METRICS_ENABLED: true
