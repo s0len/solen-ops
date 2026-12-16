@@ -20,7 +20,8 @@ paths:
 per_disc_numbering: yes
 original_date: yes
 
-plugins: musicbrainz web fromfilename fetchart chroma duplicates edit
+pluginpath: /scripts/beetsplug
+plugins: musicbrainz web fromfilename fetchart chroma duplicates edit stubalbum
 
 web:
   host: 0.0.0.0

@@ -347,7 +347,7 @@ LOOSE_NAMES=()
 
 import_one() {
     local target=$1 label=$2 rc=0
-    timeout -k 60 "$PER_DIR_MAX" "$BEET" -c "$OVERLAY" import -q "${retry_flag[@]}" "$target" \
+    BEETS_STUBALBUM=1 timeout -k 60 "$PER_DIR_MAX" "$BEET" -c "$OVERLAY" import -q "${retry_flag[@]}" "$target" \
         >>"$VERBOSE_LOG" 2>&1 &
     child_pid=$!
     wait "$child_pid" || rc=$?
@@ -471,6 +471,14 @@ unmatched=$(wc -l <"$UNMATCHED")
 
 say "$added nya spår, biblioteket har nu ${after_tracks:-?}"
 say "$total mappar: $processed importanrop, $collections samlingar, $charts chartpaket, $loose lösa spår, $settling väntar, $timedout avbrutna, $failed fel"
+stub_in=$(grep -c '^stubalbum: hela albumet tas in: ' "$VERBOSE_LOG" 2>/dev/null) || stub_in=0
+stub_had=$(grep -c '^stubalbum: finns redan: ' "$VERBOSE_LOG" 2>/dev/null) || stub_had=0
+if (( stub_in + stub_had > 0 )); then
+    say "dubbletter: $stub_in hela album togs in (biblioteket hade bara lösa spår), $stub_had fanns redan"
+fi
+if grep -qE '^stubalbum: kunde inte kopplas in|error loading plugin stubalbum' "$VERBOSE_LOG" 2>/dev/null; then
+    say "VARNING: stubalbum laddades inte, hela album hoppas över när biblioteket har lösa spår av dem"
+fi
 if [[ -n $inbox_failed ]]; then
     say "INKORGEN MISSLYCKADES: $inbox_failed"
 fi
