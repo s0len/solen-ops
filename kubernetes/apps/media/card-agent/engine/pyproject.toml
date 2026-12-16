@@ -10,7 +10,7 @@ dependencies = [
   "pillow==13.0.0",
   "pyyaml",
   "rapidfuzz==3.14.7",
-  "torch==2.15.0",
+  "torch==2.16.0+cpu",
   "torchvision",
 ]
 
