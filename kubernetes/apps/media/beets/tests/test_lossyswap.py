@@ -210,6 +210,55 @@ class SwapTest(unittest.TestCase):
         self.assertIn("'Song B (Radio Edit)' → 'Song B'", text)
         self.assertIn("Various Artists – Now 3 #3: Only on the MP3", text)
 
+    def leave(self, *lines):
+        listed = os.path.join(self.root, "lamnas.txt")
+        with open(listed, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        self.out = os.path.join(self.root, "left")
+        self.tool("plan", "--db", self.db, "--out", self.out, "--since", "2026-12-16", "--leave", listed)
+        with open(os.path.join(self.out, "plan.json"), encoding="utf-8") as fh:
+            plan = json.load(fh)
+        with open(os.path.join(self.out, "rapport.txt"), encoding="utf-8") as fh:
+            return plan, fh.read()
+
+    def test_a_track_the_owner_points_out_is_left_alone(self):
+        dreams = next(t["path"] for t in TRACKS if t["id"] == "o_dreams")
+        plan, text = self.leave("# en kommentar", "", f"{dreams}\tmono i stereoförpackning")
+        self.assertEqual({p["old"]["id"]: p["new"]["id"] for p in plan["pairs"]},
+                         {old: new for old, new in EXPECTED.items() if old != "o_dreams"})
+        self.assertEqual([(p["old"]["id"], p["new"]["id"], p["why"]) for p in plan["left"]],
+                         [("o_dreams", "n_dreams", "mono i stereoförpackning")])
+        self.assertNotIn("o_dreams", {e["old"] for e in plan["entries"]})
+        self.assertNotIn("stub", plan["album_swap"])
+        self.assertIn("Undantagna enligt listan (kvar):  1", text)
+        self.assertIn("Fleetwood Mac – Rumours #4: Dreams  [mp3 320 kbps, flac 950 kbps]: mono i stereoförpackning", text)
+        self.assertNotIn(f"bort: {dreams}", text)
+
+    def test_a_left_track_keeps_its_playlist_entry_plays_and_row(self):
+        dreams = next(t["path"] for t in TRACKS if t["id"] == "o_dreams")
+        self.leave(f"{dreams}\tannan inspelning")
+        run = self.sql("byt.sql")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.q("select id, media_file_id from playlist_tracks where playlist_id = 'p1' order by id"),
+                         [(1, "o_dreams"), (2, "other"), (3, "n_b")])
+        self.assertEqual(self.q("select play_count from annotation where user_id = 'u1' and item_id = 'o_dreams'"), [(3,)])
+        self.assertEqual(self.q("select play_count from annotation where user_id = 'u1' and item_id = 'n_dreams'"), [(2,)])
+        con = sqlite3.connect(self.db)
+        con.execute("update media_file set missing = 1 where id like 'o\\_%' escape '\\'")
+        con.commit()
+        con.close()
+        run = self.sql("rensa.sql")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.q("select count(*) from media_file where id = 'o_dreams'"), [(1,)])
+        self.assertEqual(self.q("select count(*) from media_file where id = 'o_a'"), [(0,)])
+
+    def test_a_listed_track_that_pairs_with_nothing_is_called_out(self):
+        plan, text = self.leave("Ingen/Sådan/01 - Fil.mp3\tfinns inte")
+        self.assertEqual({p["old"]["id"]: p["new"]["id"] for p in plan["pairs"]}, EXPECTED)
+        self.assertEqual(plan["left"], [])
+        self.assertIn("1 rader i listan matchade inget par", text)
+        self.assertIn("Ingen/Sådan/01 - Fil.mp3", text)
+
     def test_playlists_keep_their_order_and_point_at_the_new_tracks(self):
         run = self.sql("byt.sql")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

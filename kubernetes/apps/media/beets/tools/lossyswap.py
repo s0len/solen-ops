@@ -11,6 +11,11 @@ three seconds exists under the same album artist and album name, and the two
 albums share at least half of either one. A lossy track without such a twin is
 left alone, and a lossless track is never replaced.
 
+A lossless file is not always the better one: a FLAC can hold the sound in
+mono, another mix, or another version under the same title. Such a pair is
+named in a list given to plan with --leave, one old track per line as its path,
+a tab, and why. Those tracks stay as they are.
+
 Nothing here changes anything by itself. The steps, in order:
 
     fetch    copy the tables this needs out of the running Navidrome (read-only)
@@ -117,7 +122,20 @@ def rows(con, sql, *params):
     return con.execute(sql, params).fetchall()
 
 
-def build_plan(con, since=None):
+def read_leave(path):
+    """The old tracks to leave alone, as {path: why}."""
+    leave = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            rel, _, why = line.partition("\t")
+            leave[rel.strip()] = why.strip()
+    return leave
+
+
+def build_plan(con, since=None, leave=None):
     tracks = rows(con, f"select {', '.join(TABLES['media_file'])} from media_file where missing = 0")
     groups = defaultdict(lambda: ([], []))
     per_album = Counter()
@@ -143,6 +161,11 @@ def build_plan(con, since=None):
                 pairs.append({"old": dict(old), "new": dict(news[ni]), "how": how, "delta": round(delta, 2)})
             else:
                 unpaired.append(dict(old))
+
+    leave = leave or {}
+    left = [dict(p, why=leave[p["old"]["path"]]) for p in pairs if p["old"]["path"] in leave]
+    pairs = [p for p in pairs if p["old"]["path"] not in leave]
+    unmatched = sorted(set(leave) - {p["old"]["path"] for p in left})
 
     old_ids = {p["old"]["id"] for p in pairs}
     retired = Counter(p["old"]["album_id"] for p in pairs)
@@ -177,7 +200,8 @@ def build_plan(con, since=None):
                      for i in (q["items"] or "").split(",") if i in old_ids})
     return {
         "created": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-        "since": since, "pairs": pairs, "unpaired": unpaired, "album_swap": album_swap,
+        "since": since, "pairs": pairs, "unpaired": unpaired, "left": left, "leave_unmatched": unmatched,
+        "album_swap": album_swap,
         "entries": entries, "played": played, "history": history, "bookmarks": marks,
         "queued": queued, "waiting_groups": waiting, "stranger_groups": strangers,
     }
@@ -205,6 +229,7 @@ def report(plan):
         f"Spår som byts mot förlustfritt:   {len(pairs)}",
         f"  varav parade på plats+längd:    {sum(1 for p in pairs if p['how'] == 'plats')}",
         f"Gamla spår utan tvilling (kvar):  {len(unpaired)}",
+        f"Undantagna enligt listan (kvar):  {len(plan['left'])}",
         f"Spellisteposter som flyttas:      {len(plan['entries'])} i {len(lists)} listor",
         f"Spelningar/stjärnor som följer med: {len(plan['played'])} rader, "
         f"{sum(a['play_count'] or 0 for a in plan['played'])} spelningar",
@@ -233,6 +258,14 @@ def report(plan):
         if p["how"] == "plats":
             out.append(f"  {p['old']['album_artist']} – {p['old']['album']} #{p['old']['track_number']}: "
                        f"{p['old']['title']!r} → {p['new']['title']!r}  (Δ {p['delta']} s)")
+    out += ["", "== Undantagna enligt listan (har en förlustfri tvilling men byts inte)"]
+    for p in sorted(plan["left"], key=lambda p: (p["old"]["album_artist"] or "", p["old"]["album"] or "",
+                                                 p["old"]["disc_number"] or 0, p["old"]["track_number"] or 0)):
+        out.append(f"  {p['old']['album_artist']} – {p['old']['album']} #{p['old']['track_number']}: "
+                   f"{p['old']['title']}  [{kind(p['old'])}, {kind(p['new'])}]: {p['why']}")
+    if plan["leave_unmatched"]:
+        out.append(f"  OBS: {len(plan['leave_unmatched'])} rader i listan matchade inget par:")
+        out += [f"    {rel}" for rel in plan["leave_unmatched"]]
     out += ["", "== Gamla spår utan förlustfri tvilling (ligger kvar orörda)"]
     for t in sorted(unpaired, key=lambda t: (t["album_artist"] or "", t["album"] or "", t["disc_number"] or 0,
                                               t["track_number"] or 0)):
@@ -413,7 +446,7 @@ def cmd_fetch(args):
 
 def cmd_plan(args):
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
-    plan = build_plan(con, None if args.all else args.since)
+    plan = build_plan(con, None if args.all else args.since, read_leave(args.leave) if args.leave else None)
     con.close()
     os.makedirs(args.out, exist_ok=True)
     text = report(plan)
@@ -542,6 +575,7 @@ def main(argv=None):
     scope = s.add_mutually_exclusive_group(required=True)
     scope.add_argument("--since", help="bara album där en förlustfri kopia kommit in från detta datum (ÅÅÅÅ-MM-DD)")
     scope.add_argument("--all", action="store_true", help="alla album som har både lossy och förlustfria spår")
+    s.add_argument("--leave", help="fil med gamla spår som inte ska bytas: sökväg, tabb, varför")
     s.set_defaults(func=cmd_plan)
     s = sub.add_parser("verify")
     s.add_argument("--db", required=True)
