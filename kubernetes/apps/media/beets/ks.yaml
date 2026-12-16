@@ -30,4 +30,4 @@ spec:
     substitute:
       APP: *app
       VOLSYNC_CAPACITY: 5Gi
-      VOLSYNC_SCHEDULE: "45 3 * * *"
+      VOLSYNC_SCHEDULE: "20 3 * * *"
