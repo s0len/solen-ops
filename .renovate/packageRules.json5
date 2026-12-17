@@ -26,6 +26,12 @@
       "automerge": false
     },
     {
+      "description": ["The card agent loads LaMa as TorchScript with torch.jit.load, which torch 2.16 removed"],
+      "matchFileNames": ["kubernetes/apps/media/card-agent/engine/**"],
+      "matchPackageNames": ["torch"],
+      "allowedVersions": "<2.16"
+    },
+    {
       "description": ["Never auto-merge the Hermes base or the derived alert Agent image"],
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/nousresearch/hermes-agent", "nousresearch/hermes-agent", "ghcr.io/s0len/hermes-agent"],
