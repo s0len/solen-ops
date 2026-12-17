@@ -22,7 +22,8 @@ They share one PVC: Hermes owns it (its login is at the root), the worker sees `
 | neither | listed in `cards-engine/agent/new-shows.json` for the workstation |
 
 A recipe always wins: a show we gave our own look never gets MediUX cards again, and MediUX never overwrites
-anything. An episode whose title is still `TBA` waits (21 days at most, then it is held for a person).
+anything. An episode whose title is still `TBA` waits (21 days at most, then it is held for a person), unless the
+recipe sets `untitled_days`: then it gets the show's generic card after that many days.
 Swedish TV stills get their channel logo (svt, TV4) painted out with LaMa, as the existing sets were.
 
 ## Modes

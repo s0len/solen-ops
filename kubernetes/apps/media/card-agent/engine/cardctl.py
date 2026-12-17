@@ -35,9 +35,11 @@ def waiting():
 
 def describe(m):
     d = PENDING / m['job']
+    title = json.dumps(m['title'], ensure_ascii=False)
+    if m.get('generic'):
+        title = f'none, the episode has no title of its own ({title}), so the card shows the show logo or name instead'
     lines = [f"JOB {m['job']}",
-             f"  show: {m['show']} ({m.get('year')})   episode: {m['code']}   title on the card: {json.dumps(m['title'], ensure_ascii=False)}"
-             + ('   (generic title: the recipe shows the logo or a number instead)' if m.get('generic') else '')]
+             f"  show: {m['show']} ({m.get('year')})   episode: {m['code']}   title on the card: {title}"]
     flags = []
     if m.get('new_season'):
         flags.append('first card of a new season')

@@ -58,12 +58,13 @@ Hooks must work for an episode they have never seen: `ep` has only `s`, `e`, `co
 | `titleframes` | `null` | `{"seasons": [2, 3], "from": 0, "to": 420, "min_score": 86, "langs": ["sv", "en"]}`: in these seasons, first look for the show's own on-screen title (EasyOCR) and offer it as a candidate. |
 | `frames` | `{"n": 16, "lo": 0.06, "hi": 0.75}` | where in the episode stills are taken. |
 | `candidates` | `3` | stills rendered per round for the reviewer. |
+| `untitled_days` | none | a title still `TBA` after this many days renders as a generic title (the show logo or name). For shows whose episodes never get titles, such as reality TV. Keep it below 21, when the agent holds instead. |
 | `channel_logo` | `auto` | `off` skips the svt/TV4 logo removal (use only if it ever paints out something real). |
 | `notes` | `""` | one or two lines the reviewer reads, e.g. "the title goes left; pick stills with calm space on the left". |
 
 ## Reading what the agent left for you
 
-- `held.json`: episodes a person must handle, with the reason (title still TBA after 21 days, the reviewer
+- `held.json`: episodes a person must handle, with the reason (title still TBA after 21 days and no `untitled_days`, the reviewer
   held it, the render failed three times, the show is `auto: false`). Fix the recipe and re-publish, or make
   the card by hand and deliver it with `deliver_cards.py`; the agent counts any card in the artwork folder as done.
 - `new-shows.json`: shows with new episodes and no cards at all: candidates for a new recipe.

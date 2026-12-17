@@ -20,3 +20,11 @@ def state(title):
     if GENERIC_RE.match(t):
         return 'generic'
     return 'ok'
+
+
+def resolve(source, sonarr, plex=None):
+    title = clean(plex if source == 'plex' else sonarr)
+    st = state(title)
+    if source == 'plex' and st == 'generic' and state(sonarr) == 'pending':
+        st = 'pending'
+    return title, st

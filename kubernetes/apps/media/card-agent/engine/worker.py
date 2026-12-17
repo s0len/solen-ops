@@ -309,28 +309,30 @@ class Cycle:
         if not agent.get('auto'):
             return self.hold(key, base, recipe, f"manual show: {agent.get('auto_reason') or 'auto is off in agent.json'}")
         sonarr_title = titles.clean(x.get('title'))
-        sonarr_pending = job.title_state(sonarr_title) == 'pending'
         since = self.state['eps'].get(key, {}).get('first_seen') or iso()
-        if agent.get('title_source') == 'plex':
-            title = titles.clean(self.plex_title(recipe, s, e))
-            if not title:
+        source = agent.get('title_source')
+        plex_title = None
+        if source == 'plex':
+            plex_title = titles.clean(self.plex_title(recipe, s, e))
+            if not plex_title:
                 if age_days(since) > PLEX_WAIT_DAYS:
                     return self.hold(key, base, recipe, f'Plex has no title for the episode after {PLEX_WAIT_DAYS} days')
                 self.plan.append(('wait_plex', key, code(s, e), show['title'], sonarr_title))
                 return self.mark(key, 'waiting_plex', **base, title=sonarr_title)
-            pending = sonarr_pending and job.title_state(title) != 'ok'
-        else:
-            title = sonarr_title
-            pending = sonarr_pending
-        if pending:
-            if age_days(since) > TITLE_WAIT_DAYS:
+        title, tstate = titles.resolve(source, sonarr_title, plex_title)
+        if tstate == 'pending':
+            untitled = agent.get('untitled_days')
+            if untitled is not None and age_days(since) > untitled:
+                tstate = 'generic'
+            elif age_days(since) > TITLE_WAIT_DAYS:
                 return self.hold(key, base, recipe, f'title still "{title}" after {TITLE_WAIT_DAYS} days')
-            self.plan.append(('wait_title', key, code(s, e), show['title'], title))
-            return self.mark(key, 'waiting_title', **base, title=title)
+            else:
+                self.plan.append(('wait_title', key, code(s, e), show['title'], title))
+                return self.mark(key, 'waiting_title', **base, title=title)
         f = media_path((x.get('episodeFile') or {}).get('path'))
         if not f or not Path(f).exists():
             return self.mark(key, 'waiting_file', **base, title=title, reason=f'file not readable: {f}')
-        ep = {'s': s, 'e': e, 'code': code(s, e), 'title': title, 'generic': job.title_state(title) == 'generic',
+        ep = {'s': s, 'e': e, 'code': code(s, e), 'title': title, 'generic': tstate == 'generic',
               'file': f, 'duration_ms': ((x.get('episodeFile') or {}).get('mediaInfo') or {}).get('runTimeMs') or 0}
         self.plan.append(('render', key, ep['code'], show['title'], title))
         if self.dry or self.jobs_run >= MAX_JOBS:

@@ -95,5 +95,18 @@ class Titles(unittest.TestCase):
         self.assertEqual(titles.clean('Fågel'), 'Fågel')
 
 
+    def test_resolve_plex(self):
+        self.assertEqual(titles.resolve('plex', 'The Church Is Good', 'Kyrkan är bra'), ('Kyrkan är bra', 'ok'))
+        self.assertEqual(titles.resolve('plex', 'The Church Is Good', 'TBA'), ('TBA', 'pending'))
+        self.assertEqual(titles.resolve('plex', 'The Church Is Good', 'Avsnitt 6'), ('Avsnitt 6', 'generic'))
+        self.assertEqual(titles.resolve('plex', 'TBA', 'Avsnitt 6'), ('Avsnitt 6', 'pending'))
+        self.assertEqual(titles.resolve('plex', 'TBA', 'Kyrkan är bra'), ('Kyrkan är bra', 'ok'))
+
+    def test_resolve_sonarr(self):
+        self.assertEqual(titles.resolve('sonarr', 'Collapse', 'TBA'), ('Collapse', 'ok'))
+        self.assertEqual(titles.resolve(None, 'TBA', 'Collapse'), ('TBA', 'pending'))
+        self.assertEqual(titles.resolve('sonarr', 'Episode 3'), ('Episode 3', 'generic'))
+
+
 if __name__ == '__main__':
     unittest.main()
