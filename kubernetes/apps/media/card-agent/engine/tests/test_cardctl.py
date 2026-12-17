@@ -102,6 +102,31 @@ class Titles(unittest.TestCase):
         self.assertEqual(titles.resolve('plex', 'TBA', 'Avsnitt 6'), ('Avsnitt 6', 'pending'))
         self.assertEqual(titles.resolve('plex', 'TBA', 'Kyrkan är bra'), ('Kyrkan är bra', 'ok'))
 
+    def test_gained(self):
+        self.assertTrue(titles.gained('TBA', 'Kyrkan är bra', 'ok'))
+        self.assertTrue(titles.gained('Avsnitt 5', 'Tvära kast', 'ok'))
+        self.assertTrue(titles.gained('', 'Bad Meat', 'ok'))
+        self.assertFalse(titles.gained(None, 'Bad Meat', 'ok'))
+        self.assertFalse(titles.gained('Bad Meat', 'Good Meat', 'ok'))
+        self.assertFalse(titles.gained('TBA', 'Avsnitt 5', 'generic'))
+        self.assertFalse(titles.gained('TBA', 'TBA', 'pending'))
+        self.assertFalse(titles.gained('TBA', 'Kyrkan är bra', 'ok', refused='Kyrkan är bra'))
+        self.assertTrue(titles.gained('TBA', 'Kyrkan är bra', 'ok', refused='Något annat'))
+
+    def test_plex_pick_follows_tvdb_ids(self):
+        plex = {}
+        for s, e, title, tv in ((3, 7, 'Vad händer om jag säger nej?', '11669167'), (3, 8, 'Allt var borta på en sekund', '11669168'),
+                                (3, 10, 'Episode 10', '11673368'), (3, 13, 'Återföreningen', None)):
+            hit = {'title': title, 'tvdb': tv}
+            plex[(s, e)] = hit
+            if tv:
+                plex[('tvdb', tv)] = hit
+        self.assertEqual(titles.plex_pick(plex, 3, 7, 11669168), 'Allt var borta på en sekund')
+        self.assertEqual(titles.plex_pick(plex, 3, 8, 11673368), 'Episode 10')
+        self.assertIsNone(titles.plex_pick(plex, 3, 10, 99999))
+        self.assertEqual(titles.plex_pick(plex, 3, 13, 99998), 'Återföreningen')
+        self.assertEqual(titles.plex_pick(plex, 3, 7), 'Vad händer om jag säger nej?')
+
     def test_resolve_sonarr(self):
         self.assertEqual(titles.resolve('sonarr', 'Collapse', 'TBA'), ('Collapse', 'ok'))
         self.assertEqual(titles.resolve(None, 'TBA', 'Collapse'), ('TBA', 'pending'))

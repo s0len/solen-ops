@@ -47,9 +47,13 @@ class Plex:
 
     def episode_titles(self, show_key):
         out = {}
-        for v in self.xml(f'/library/metadata/{show_key}/allLeaves').findall('Video'):
+        for v in self.xml(f'/library/metadata/{show_key}/allLeaves?includeGuids=1').findall('Video'):
+            tvdb = next((g.get('id')[7:] for g in v.findall('Guid') if (g.get('id') or '').startswith('tvdb://')), None)
+            hit = {'title': v.get('title'), 'rk': v.get('ratingKey'), 'tvdb': tvdb}
+            if tvdb:
+                out[('tvdb', tvdb)] = hit
             try:
-                out[(int(v.get('parentIndex')), int(v.get('index')))] = {'title': v.get('title'), 'rk': v.get('ratingKey')}
+                out[(int(v.get('parentIndex')), int(v.get('index')))] = hit
             except (TypeError, ValueError):
                 continue
         return out

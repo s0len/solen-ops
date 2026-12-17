@@ -69,6 +69,8 @@ Hooks must work for an episode they have never seen: `ep` has only `s`, `e`, `co
   the card by hand and deliver it with `deliver_cards.py`; the agent counts any card in the artwork folder as done.
 - `new-shows.json`: shows with new episodes and no cards at all: candidates for a new recipe.
 - `waiting.json`: episodes waiting for a title, a Plex scan, a file, or MediUX. Nothing to do unless one is old.
+- `untitled.json`: cards made without a real title that the agent re-renders once Sonarr or Plex has one. If the
+  reviewer turns the new card down, the old card stays (`refused_title`) until the title changes again.
 
 ## Changing the engine
 

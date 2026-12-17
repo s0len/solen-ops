@@ -43,6 +43,9 @@ def describe(m):
     flags = []
     if m.get('new_season'):
         flags.append('first card of a new season')
+    if m.get('replaces'):
+        flags.append(f"the episode got its title only now: this card replaces the one made without it ({json.dumps(m.get('untitled'), ensure_ascii=False)}), "
+                     'which is the first reference; keep its look')
     if m.get('offset'):
         flags.append(f"retry round, earlier stills were rejected: {m.get('retry_note', '')}")
     if flags:

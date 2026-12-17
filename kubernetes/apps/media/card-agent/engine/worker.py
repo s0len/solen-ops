@@ -109,6 +109,14 @@ def card_index(*dirs):
     return idx
 
 
+def card_keys(names):
+    for f in names:
+        m = re.search(r' - S(\d+)E(\d+)\.\w+$', f)
+        if m:
+            for k, v in re.findall(r'\{(tmdb|tvdb|imdb)-([^}]+)\}', f):
+                yield (f'{k}-{v}', int(m[1]), int(m[2]))
+
+
 def has_card(idx, ids, s, e):
     for k, v in ids.items():
         if v and (f'{k}-{v}', s, e) in idx:
@@ -179,6 +187,7 @@ class Cycle:
         self.eps_cache = {}
         self.plex_cache = {}
         self.cards_yaml = None
+        self.our_cards = None
         self.plan = []
         self.jobs_run = 0
 
@@ -203,7 +212,7 @@ class Cycle:
             newest = max(newest, h.get('date') or newest)
         self.new_cursor = newest
         for k, v in self.state['eps'].items():
-            if v.get('status') in RECHECK:
+            if v.get('status') in RECHECK or v.get('untitled') is not None:
                 tv, sn, en = (int(x) for x in k.split(':'))
                 series = self.by_tvdb.get(tv)
                 if series:
@@ -229,27 +238,27 @@ class Cycle:
     def mark(self, key, status, **kw):
         cur = self.state['eps'].get(key, {})
         first = cur.get('first_seen') or iso()
-        self.state['eps'][key] = {**{k: v for k, v in cur.items() if k in ('retries', 'errors', 'offset', 'why')}, 'status': status,
+        keep = ('retries', 'errors', 'offset', 'why', 'untitled', 'replaces', 'refused_title')
+        self.state['eps'][key] = {**{k: v for k, v in cur.items() if k in keep}, 'status': status,
                                   'since': cur.get('since') if cur.get('status') == status else iso(), 'first_seen': first, **kw}
 
-    def plex_title(self, recipe, s, e):
+    def plex_title(self, recipe, s, e, tvdb_ep=None):
         slug = recipe['slug']
         if not self.plex:
             return None
         if slug not in self.plex_cache:
-            titles = {}
+            got = {}
             for ep in recipe['show']['episodes']:
                 if ep.get('rk'):
                     try:
                         key = self.plex.show_key_from_episode(ep['rk'])
                         if key:
-                            titles = self.plex.episode_titles(key)
+                            got = self.plex.episode_titles(key)
                             break
                     except Exception:
                         continue
-            self.plex_cache[slug] = titles
-        hit = self.plex_cache[slug].get((s, e))
-        return hit['title'] if hit else None
+            self.plex_cache[slug] = got
+        return titles.plex_pick(self.plex_cache[slug], s, e, tvdb_ep)
 
     def run(self):
         keys = self.candidates_keys()
@@ -288,14 +297,18 @@ class Cycle:
             ids = {k: str(v) for k, v in recipe['show']['ids'].items() if v}
         found = has_card(self.idx, ids, s, e)
         if found:
+            if recipe and (cur.get('untitled') is not None or self.swept):
+                return self.retitle(key, series, recipe, cur, found, s, e)
             if cur.get('status') not in ('delivered', 'existing', 'shadow'):
                 self.mark(key, 'existing', show=series['title'], code=code(s, e), file=found.name)
             return
         if cur.get('status') in ('pending', 'delivered', 'shadow'):
             return
-        if cur.get('status') == 'held' and not (recipe and recipe['published'] > cur.get('held_at_epoch', 0)):
-            return
         x = self.episodes(series['id']).get((s, e))
+        if cur.get('status') == 'held' and not (recipe and recipe['published'] > cur.get('held_at_epoch', 0)):
+            if not (recipe and x and titles.gained(cur.get('title'), *self.title_now(recipe, x, s, e))):
+                return
+            log('title arrived', key, repr(cur.get('title')), '->', repr(self.title_now(recipe, x, s, e)[0]))
         if not x or not x.get('hasFile'):
             return
         if recipe:
@@ -303,7 +316,60 @@ class Cycle:
                              cur.get('why', '') if cur.get('status') == 'retry' else '')
         self.theirs(key, series, x, s, e)
 
-    def ours(self, key, series, recipe, x, s, e, offset=0, note=''):
+    def title_now(self, recipe, x, s, e):
+        source = recipe['agent'].get('title_source')
+        plex = titles.clean(self.plex_title(recipe, s, e, x.get('tvdbId'))) if source == 'plex' else None
+        if source == 'plex' and not plex:
+            return None, 'pending'
+        return titles.resolve(source, titles.clean(x.get('title')), plex)
+
+    def card_title(self, found, recipe, s, e):
+        if self.our_cards is None:
+            rows = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else []
+            self.our_cards = {}
+            for r in rows:
+                if r.get('removed_at') or r.get('replaced_by') or 'title' not in r:
+                    continue
+                for k in card_keys([r.get('file', '')]):
+                    self.our_cards[k] = r['title']
+        t = next((self.our_cards[k] for k in card_keys([found.name]) if k in self.our_cards), None)
+        if t is None or titles.state(t) == 'ok':
+            return None
+        if '_titles' not in recipe:
+            recipe['_titles'] = {(x.get('s'), x.get('e')): x.get('title') for x in recipe['show'].get('episodes') or []}
+        r = recipe['_titles'].get((s, e))
+        return None if r is not None and titles.state(r) == 'ok' else t
+
+    def retitle(self, key, series, recipe, cur, found, s, e):
+        status = cur.get('status')
+        old = cur.get('untitled')
+        if status in ('pending', 'shadow') or (status == 'held' and old is not None):
+            return
+        auto = recipe['agent'].get('auto')
+        if old is None:
+            old = self.card_title(found, recipe, s, e) if auto else None
+            if old is None:
+                if status not in ('delivered', 'existing'):
+                    self.mark(key, 'existing', show=series['title'], code=code(s, e), file=found.name)
+                return
+            if not self.dry:
+                fresh = status not in ('delivered', 'existing')
+                self.state['eps'][key] = {'show': series['title'], 'code': code(s, e), 'file': found.name, 'first_seen': iso(),
+                                          **cur, 'status': 'existing' if fresh else status,
+                                          'since': iso() if fresh else cur.get('since') or iso(), 'untitled': old}
+                status = self.state['eps'][key]['status']
+        if not auto:
+            return
+        x = self.episodes(series['id']).get((s, e))
+        title, tstate = self.title_now(recipe, x, s, e) if x else (None, 'pending')
+        if not (x and x.get('hasFile') and titles.gained(old, title, tstate, cur.get('refused_title'))):
+            return
+        log('title arrived', key, repr(old), '->', repr(title))
+        retry = status == 'retry'
+        return self.ours(key, series, recipe, x, s, e, cur.get('offset', 0) if retry else 0, cur.get('why', '') if retry else '',
+                         replaces=found.name)
+
+    def ours(self, key, series, recipe, x, s, e, offset=0, note='', replaces=None):
         show, agent = recipe['show'], recipe['agent']
         base = dict(show=show['title'], slug=recipe['slug'], code=code(s, e))
         if not agent.get('auto'):
@@ -313,10 +379,10 @@ class Cycle:
         source = agent.get('title_source')
         plex_title = None
         if source == 'plex':
-            plex_title = titles.clean(self.plex_title(recipe, s, e))
+            plex_title = titles.clean(self.plex_title(recipe, s, e, x.get('tvdbId')))
             if not plex_title:
                 if age_days(since) > PLEX_WAIT_DAYS:
-                    return self.hold(key, base, recipe, f'Plex has no title for the episode after {PLEX_WAIT_DAYS} days')
+                    return self.hold(key, {**base, 'title': ''}, recipe, f'Plex has no title for the episode after {PLEX_WAIT_DAYS} days')
                 self.plan.append(('wait_plex', key, code(s, e), show['title'], sonarr_title))
                 return self.mark(key, 'waiting_plex', **base, title=sonarr_title)
         title, tstate = titles.resolve(source, sonarr_title, plex_title)
@@ -325,7 +391,7 @@ class Cycle:
             if untitled is not None and age_days(since) > untitled:
                 tstate = 'generic'
             elif age_days(since) > TITLE_WAIT_DAYS:
-                return self.hold(key, base, recipe, f'title still "{title}" after {TITLE_WAIT_DAYS} days')
+                return self.hold(key, {**base, 'title': title}, recipe, f'title still "{title}" after {TITLE_WAIT_DAYS} days')
             else:
                 self.plan.append(('wait_title', key, code(s, e), show['title'], title))
                 return self.mark(key, 'waiting_title', **base, title=title)
@@ -338,9 +404,9 @@ class Cycle:
         if self.dry or self.jobs_run >= MAX_JOBS:
             return self.mark(key, 'queued', **base, title=title) if not self.dry else None
         self.jobs_run += 1
-        self.render(key, base, recipe, ep, offset, note)
+        self.render(key, base, recipe, ep, offset, note, replaces or self.state['eps'].get(key, {}).get('replaces'))
 
-    def render(self, key, base, recipe, ep, offset=0, note=''):
+    def render(self, key, base, recipe, ep, offset=0, note='', replaces=None):
         show, agent = recipe['show'], recipe['agent']
         name = f"{recipe['slug']}__{ep['code']}"
         log('render', name, repr(ep['title']))
@@ -359,12 +425,15 @@ class Cycle:
                 'title_source': agent.get('title_source'), 'new_season': new_season, 'offset': offset,
                 'stills_total': total, 'candidates': made, 'references': refs, 'notes': agent.get('notes', ''),
                 'retry_note': note, 'created': iso(), 'episode': ep, 'name_prefix': show['name_prefix']}
+        untitled = self.state['eps'].get(key, {}).get('untitled')
+        if replaces and untitled is not None:
+            meta.update(replaces=replaces, untitled=untitled)
         write_json(tmp / 'meta.json', meta)
         final = EXCHANGE / 'pending' / name
         if final.exists():
             shutil.rmtree(final)
         os.replace(tmp, final)
-        self.mark(key, 'pending', **base, title=ep['title'], job=name)
+        self.mark(key, 'pending', **base, title=ep['title'], job=name, **({'replaces': replaces} if meta.get('replaces') else {}))
 
     def hold(self, key, base, recipe, reason):
         log('hold', key, reason)
@@ -509,6 +578,13 @@ def apply_decision(state, d):
             'first_seen': cur.get('first_seen') or iso()}
     action = d.get('action')
     why = str(d.get('why') or '')[:500]
+    swap = meta.get('replaces') and meta.get('untitled') is not None
+    if swap and action == 'pick':
+        base['retitled_from'] = meta['untitled']
+    elif action == 'pick' and titles.state(meta['title']) != 'ok':
+        base['untitled'] = meta['title']
+    keep_old = {**base, 'title': meta.get('untitled'), 'status': 'existing', 'since': iso(), 'file': meta.get('replaces'),
+                'untitled': meta.get('untitled'), 'refused_title': meta['title']}
     if action == 'pick':
         n = int(d.get('pick', 0))
         cands = meta['candidates']
@@ -529,16 +605,20 @@ def apply_decision(state, d):
     if action == 'retry':
         retries = cur.get('retries', 0) + 1
         if retries > MAX_RETRIES:
-            state['eps'][key] = {**base, 'status': 'held', 'since': iso(), 'reason': f'no good still after {retries} rounds: {why}',
-                                 'held_at_epoch': time.time()}
+            state['eps'][key] = ({**keep_old, 'reason': f'kept the card without a title: no good still after {retries} rounds: {why}'}
+                                 if swap else
+                                 {**base, 'status': 'held', 'since': iso(), 'reason': f'no good still after {retries} rounds: {why}',
+                                  'held_at_epoch': time.time()})
             archive(pdir, name)
             return True
         state['eps'][key] = {**base, 'status': 'retry', 'since': iso(), 'retries': retries, 'why': why,
-                             'offset': meta['offset'] + len(meta['candidates'])}
+                             'offset': meta['offset'] + len(meta['candidates']),
+                             **({'untitled': meta['untitled'], 'replaces': meta['replaces']} if swap else {})}
         archive(pdir, name)
         return True
     if action == 'hold':
-        state['eps'][key] = {**base, 'status': 'held', 'since': iso(), 'reason': f'reviewer: {why}', 'held_at_epoch': time.time()}
+        state['eps'][key] = ({**keep_old, 'reason': f'kept the card without a title: reviewer: {why}'} if swap else
+                             {**base, 'status': 'held', 'since': iso(), 'reason': f'reviewer: {why}', 'held_at_epoch': time.time()})
         archive(pdir, name)
         return True
     log('unknown action', action)
@@ -564,15 +644,25 @@ def deliver(meta, src, cand, why):
     ids = dict(re.findall(r'\{(tmdb|tvdb|imdb)-([^}]+)\}', meta['name_prefix']))
     s, e = int(meta['code'][1:3]), int(meta['code'][4:])
     clash = has_card(card_index(DEST), ids, s, e)
-    if clash:
+    swap = clash and meta.get('replaces') and meta.get('untitled') is not None
+    if clash and not swap:
         raise FileExistsError(f'{clash.name} already holds this episode')
-    dst = DEST / name
-    with open(dst, 'xb') as fh:
-        fh.write(src.read_bytes())
+    if swap:
+        dst = clash
+        part = dst.with_name(dst.name + '.part')
+        part.write_bytes(src.read_bytes())
+        os.replace(part, dst)
+    else:
+        dst = DEST / name
+        with open(dst, 'xb') as fh:
+            fh.write(src.read_bytes())
     with LOCK:
         rows = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else []
-        rows.append({'file': name, 'show': meta['show'], 'code': meta['code'], 'title': meta['title'], 'mode': cand['mode'],
-                     'frame': cand.get('frame'), 'delivered': iso(), 'run': 'card-agent', 'why': why})
+        row = {'file': dst.name, 'show': meta['show'], 'code': meta['code'], 'title': meta['title'], 'mode': cand['mode'],
+               'frame': cand.get('frame'), 'delivered': iso(), 'run': 'card-agent', 'why': why}
+        if swap:
+            row['replaced_untitled'] = meta['untitled']
+        rows.append(row)
         write_json(MANIFEST, rows)
     request_sync()
     log('delivered', name)
@@ -638,6 +728,8 @@ def publish_status():
         write_json(STATUS / 'waiting.json', pick('waiting_title', 'waiting_plex', 'waiting_file', 'waiting_mediux', 'queued', 'retry'))
         write_json(STATUS / 'new-shows.json', sorted({(v.get('show') or '') for v in eps.values() if v['status'] == 'new_show'}))
         write_json(STATUS / 'recent.json', pick('delivered', 'shadow')[-200:])
+        write_json(STATUS / 'untitled.json', sorted(({'key': k, **v} for k, v in eps.items() if v.get('untitled') is not None),
+                                                   key=lambda r: (r.get('show') or '', r.get('code') or '')))
     except OSError as ex:
         log('status write failed:', ex)
 

@@ -24,6 +24,12 @@ They share one PVC: Hermes owns it (its login is at the root), the worker sees `
 A recipe always wins: a show we gave our own look never gets MediUX cards again, and MediUX never overwrites
 anything. An episode whose title is still `TBA` waits (21 days at most, then it is held for a person), unless the
 recipe sets `untitled_days`: then it gets the show's generic card after that many days.
+
+A card made without a real title (`TBA`, `Avsnitt 5`, the show logo) is watched: as soon as Sonarr or Plex has a
+real title, the agent renders the episode again, Hermes reviews it, and the new card replaces the old one under the
+same file name. A card counts as untitled only when both the card manifest and the recipe's `show.json` say so.
+A held episode whose title was the problem is released the same way. Plex titles are matched by the TVDB episode
+id, not the Plex number, because a few shows (Love is Blind Sverige S03, PAW Patrol) number episodes differently.
 Swedish TV stills get their channel logo (svt, TV4) painted out with LaMa, as the existing sets were.
 
 ## Modes

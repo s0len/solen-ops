@@ -28,3 +28,18 @@ def resolve(source, sonarr, plex=None):
     if source == 'plex' and st == 'generic' and state(sonarr) == 'pending':
         st = 'pending'
     return title, st
+
+
+def gained(old, new, new_state, refused=None):
+    if old is None or state(old) == 'ok' or new_state != 'ok':
+        return False
+    return clean(new) != clean(old) and clean(new) != clean(refused)
+
+
+def plex_pick(by_key, s, e, tvdb_ep=None):
+    hit = by_key.get(('tvdb', str(tvdb_ep))) if tvdb_ep else None
+    if hit is None:
+        hit = by_key.get((s, e))
+        if hit and hit.get('tvdb') and tvdb_ep and hit['tvdb'] != str(tvdb_ep):
+            hit = None
+    return hit['title'] if hit else None
