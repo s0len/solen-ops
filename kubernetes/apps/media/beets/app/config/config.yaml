@@ -30,6 +30,17 @@ web:
 fetchart:
   auto: yes
   maxwidth: 0
+  # Only an image named cover/front/art/album/folder counts from the source folder.
+  # Without this fetchart takes ANY image there, which put scene proof photos,
+  # spectrograms and log screenshots in as covers.
+  cautious: yes
+  # No iTunes: when no result matches artist and album exactly (string equality,
+  # so ’ vs ' is enough to miss) it falls back to the first search hit, which gave
+  # e.g. Status Quo "It's Only Rock & Roll" the cover of "It's Christmas Time".
+  # Without a cover here Navidrome shows the art embedded in the files instead.
+  sources:
+    - filesystem
+    - coverart
 
 match:
   strong_rec_thresh: 0.20
