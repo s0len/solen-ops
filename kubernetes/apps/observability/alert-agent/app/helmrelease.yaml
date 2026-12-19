@@ -34,7 +34,7 @@ spec:
           render-config:
             image: &hermesImage
               repository: ghcr.io/s0len/hermes-agent
-              tag: v2026.9.24@sha256:6896231a2402941ff9c2c800a92c06f2ea58ebbe55108df3124e26510e7a0e7c
+              tag: v2026.9.24@sha256:ccdd739409dc5eb8adb9569820ba2c95c3f12afffdd97f91ab12d09e96dcd0be
             # args, not command: the image's entrypoint runs s6-overlay, which
             # bootstraps the data volume and drops to uid 10000 before the script.
             args: ["bash", "/opt/config-template/hermes-config-render.sh"]
