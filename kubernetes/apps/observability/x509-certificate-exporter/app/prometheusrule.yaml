@@ -1,0 +1,78 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: x509-certificate-exporter-rules
+spec:
+  groups:
+    - name: cilium-ca.rules
+      rules:
+        - alert: CiliumCARotationDue
+          expr: |
+            x509_cert_not_after{secret_namespace="kube-system", secret_name="cilium-ca", secret_key="ca.crt"}
+              - 365 * 86400 - time() < 60 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              cilium-certgen stops issuing Hubble certificates in {{ $value | humanizeDuration }},
+              365 days before kube-system/cilium-ca expires. From then on the
+              hubble-generate-certs CronJob fails and every Cilium upgrade that reruns
+              the certgen Job times out and rolls back. Rotate the CA:
+              kubectl -n kube-system delete secret cilium-ca &&
+              kubectl -n kube-system create job --from=cronjob/hubble-generate-certs hubble-ca-rotate
+        - alert: CiliumCARotationDue
+          expr: |
+            x509_cert_not_after{secret_namespace="kube-system", secret_name="cilium-ca", secret_key="ca.crt"}
+              - 365 * 86400 - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              cilium-certgen stops issuing Hubble certificates in {{ $value | humanizeDuration }},
+              365 days before kube-system/cilium-ca expires. From then on the
+              hubble-generate-certs CronJob fails and every Cilium upgrade that reruns
+              the certgen Job times out and rolls back. Rotate the CA:
+              kubectl -n kube-system delete secret cilium-ca &&
+              kubectl -n kube-system create job --from=cronjob/hubble-generate-certs hubble-ca-rotate
+        - alert: CiliumCAExpiryUnknown
+          expr: |
+            absent(x509_cert_not_after{secret_namespace="kube-system", secret_name="cilium-ca", secret_key="ca.crt"})
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              x509-certificate-exporter reports no expiry for kube-system/cilium-ca, so
+              CiliumCARotationDue cannot fire. Check that the exporter is up and that the
+              Secret still exists as an Opaque Secret with a ca.crt key.
+        - alert: HubbleCertificateNotRenewed
+          expr: |
+            x509_cert_not_after{secret_namespace="kube-system", secret_name=~"hubble-server-certs|hubble-relay-client-certs", secret_key="tls.crt"}
+              - time() < 230 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              kube-system/{{ $labels.secret_name }} expires in {{ $value | humanizeDuration }}.
+              The hubble-generate-certs CronJob reissues these 365-day certificates every
+              four months, so a scheduled run has been missed or has failed. Renew now:
+              kubectl -n kube-system create job --from=cronjob/hubble-generate-certs hubble-certs-manual
+    - name: secret-certificates.rules
+      rules:
+        - alert: SecretCertificateExpirySoon
+          expr: |
+            x509_cert_not_after{secret_name!=""} - time() < 5 * 86400
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              The certificate {{ $labels.subject_CN }} in Secret
+              {{ $labels.secret_namespace }}/{{ $labels.secret_name }} ({{ $labels.secret_key }})
+              expires in {{ $value | humanizeDuration }}. CNPG renews at 7 days left and
+              cert-manager earlier still, so its renewal has failed or nothing renews it.
