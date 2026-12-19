@@ -298,6 +298,27 @@ def samples(path):
     return out.strip() if out else None
 
 
+def carry_tags(src, dest):
+    """Copy every field beets reads from the original onto the FLAC.
+
+    ffmpeg passes on only the frames it has a name for: from the ID3v2.2 tag
+    old iTunes writes into AIFF it drops the disc number and the composer.
+    The date goes field by field, since the whole date reads a lone year as
+    the first of January.
+    """
+    from mediafile import MediaFile
+
+    old, new = MediaFile(src), MediaFile(dest)
+    skip = {"art", "images", "date", "original_date"}
+    values = {}
+    for field in MediaFile.fields():
+        value = getattr(old, field)
+        if field not in skip and value not in (None, "", [], 0):
+            values[field] = value
+    new.update(values)
+    new.save()
+
+
 def to_flac(src):
     """Re-encode uncompressed audio as FLAC beside it, with its tags and cover.
 
@@ -328,6 +349,10 @@ def to_flac(src):
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+    try:
+        carry_tags(src, dest)
+    except Exception as error:
+        print(f"  VARNING alla taggar kom inte med från {os.path.basename(src)}: {error}")
     os.remove(src)
     return dest, ""
 

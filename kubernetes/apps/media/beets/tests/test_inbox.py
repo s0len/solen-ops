@@ -82,13 +82,30 @@ def aiff(path, seconds, codec="pcm_s24be", cover=None, **frames):
          f"sine=frequency=330:duration={seconds}", "-ac", "2", "-c:a", codec, path],
         check=True,
     )
-    f = mutagen.aiff.AIFF(path)
-    f.add_tags()
-    for frame, text in frames.items():
-        f.tags.add(getattr(mutagen.id3, frame)(encoding=3, text=str(text)))
-    if cover:
-        f.tags.add(mutagen.id3.APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=cover))
-    f.save()
+    if frames or cover:
+        f = mutagen.aiff.AIFF(path)
+        f.add_tags()
+        for frame, text in frames.items():
+            f.tags.add(getattr(mutagen.id3, frame)(encoding=3, text=str(text)))
+        if cover:
+            f.tags.add(mutagen.id3.APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=cover))
+        f.save()
+    return path
+
+
+def id3v22(path, **frames):
+    """Give an AIFF the ID3v2.2 tag old iTunes wrote, which mutagen reads but cannot write."""
+    body = b"".join(
+        fid.encode() + (len(text) + 1).to_bytes(3, "big") + b"\0" + text.encode("latin-1")
+        for fid, text in frames.items()
+    )
+    tag = b"ID3\x02\x00\x00" + bytes((len(body) >> s) & 0x7F for s in (21, 14, 7, 0)) + body
+    with open(path, "rb") as fh:
+        data = bytearray(fh.read())
+    data += b"ID3 " + struct.pack(">I", len(tag)) + tag + b"\0" * (len(tag) % 2)
+    data[4:8] = struct.pack(">I", len(data) - 8)
+    with open(path, "wb") as fh:
+        fh.write(data)
     return path
 
 
@@ -544,6 +561,32 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(flac.info.bits_per_sample, 24)
             self.assertEqual(len(flac.pictures), 1 if title.startswith("Song 1 ") else 0)
         self.assertEqual({p: whole(p) for p in share_before}, share_before)
+
+    def test_an_old_itunes_aiff_keeps_its_disc_and_composer(self):
+        self.christmas_library()
+        folder = self.path("share", "In Your Room [You And Me Both]")
+        for n in range(1, 5):
+            id3v22(
+                aiff(os.path.join(folder, f"2-{n:02d} Song {n}.aif"), 2 + n, codec="pcm_s16be"),
+                TT2=f"Song {n}", TP1="Yazoo", TAL="In Your Room [You And Me Both]",
+                TRK=f"{n}/4", TPA="2/3", TCM="Vince Clarke", TYE="1983",
+            )
+        self.fetch("--quiet-minutes", "0", "--apply")
+        run = self.run_import("--apply")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("4 importerade (4 i 1 nya album", run.stdout)
+        self.assertIn("4 gjordes om till FLAC", run.stdout)
+        self.assertNotIn("VARNING", run.stdout)
+
+        items = self.db("SELECT track, disc, disctotal, composers, year, path FROM items WHERE artist = 'Yazoo'")
+        self.assertEqual(sorted(r[0] for r in items), [1, 2, 3, 4])
+        self.assertEqual({(r[1], r[2], r[4]) for r in items}, {(2, 3, 1983)})
+        self.assertTrue(all("Vince Clarke" in r[3] for r in items), items)
+        for *_, path in items:
+            flac = mutagen.File(os.path.join(self.path("musik"), os.fsdecode(path)), easy=True)
+            self.assertEqual(flac["discnumber"], ["2"])
+            self.assertEqual(flac["composer"], ["Vince Clarke"])
+            self.assertEqual(flac["date"], ["1983"])
 
 
 if __name__ == "__main__":
