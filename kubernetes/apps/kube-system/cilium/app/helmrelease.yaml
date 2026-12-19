@@ -50,8 +50,9 @@ spec:
         rollOutPods: true
         ingress:
           enabled: false
-    nonIdempotentAnnotations:
-      helm.sh/resource-policy: keep
+      tls:
+        auto:
+          method: cronJob
     operator:
       prometheus:
         enabled: true
