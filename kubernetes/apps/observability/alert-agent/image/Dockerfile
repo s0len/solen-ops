@@ -4,7 +4,7 @@ ARG TARGETARCH
 # renovate: datasource=github-releases depName=cli/cli
 ARG GH_VERSION=v2.107.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.4
+ARG KUBECTL_VERSION=v1.38.0
 
 RUN set -eu; \
     arch="${TARGETARCH:?TARGETARCH must be set by BuildKit}"; \
