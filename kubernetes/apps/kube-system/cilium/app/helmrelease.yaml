@@ -50,6 +50,8 @@ spec:
         rollOutPods: true
         ingress:
           enabled: false
+    nonIdempotentAnnotations:
+      helm.sh/resource-policy: keep
     operator:
       prometheus:
         enabled: true
