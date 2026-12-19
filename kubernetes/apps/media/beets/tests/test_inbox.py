@@ -20,6 +20,8 @@ import tempfile
 import unittest
 
 import mutagen
+import mutagen.aiff
+import mutagen.id3
 import mutagen.mp4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +71,24 @@ def audio(path, seconds, **tags):
         for key, value in tags.items():
             f[key] = str(value)
         f.save()
+    return path
+
+
+def aiff(path, seconds, codec="pcm_s24be", cover=None, **frames):
+    """An AIFF the way iTunes writes one: PCM, and its tags in an ID3 chunk."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         f"sine=frequency=330:duration={seconds}", "-ac", "2", "-c:a", codec, path],
+        check=True,
+    )
+    f = mutagen.aiff.AIFF(path)
+    f.add_tags()
+    for frame, text in frames.items():
+        f.tags.add(getattr(mutagen.id3, frame)(encoding=3, text=str(text)))
+    if cover:
+        f.tags.add(mutagen.id3.APIC(encoding=3, mime="image/jpeg", type=3, desc="", data=cover))
+    f.save()
     return path
 
 
@@ -359,10 +379,11 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(
             self.files("staging/demo/held"),
             ["Saknas till listor/03 Other.m4a", "Saknas till listor/book.mp3",
-             "Saknas till listor/old.wav", "Saknas till listor/untagged.mp3"],
+             "Saknas till listor/old.flac", "Saknas till listor/untagged.mp3"],
         )
         self.assertEqual(self.files("staging/demo/incoming"), [])
         self.assertEqual(run.stdout.count("VÄNTAR"), 4)
+        self.assertIn("1 gjordes om till FLAC", run.stdout)
 
         upgraded = self.db("SELECT title, format, path FROM items WHERE artist = 'Artist U' ORDER BY title")
         self.assertEqual([(t, f) for t, f, _ in upgraded], [("Song U", "FLAC"), ("Song V", "FLAC")])
@@ -464,6 +485,65 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(tags["\xa9nam"], ["Bought"])
         self.assertEqual(sound(filed), before[store][1])
         self.assertEqual(sound(os.path.join(folder, "01 - Plain.m4a")), before[plain][1])
+
+    def test_aiff_reaches_the_library_as_flac(self):
+        self.christmas_library()
+        cover_path = self.path("cover.jpg")
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64",
+             "-frames:v", "1", cover_path],
+            check=True,
+        )
+        with open(cover_path, "rb") as fh:
+            cover = fh.read()
+        folder = self.path("share", "Peter Gabriel - o-i")
+        uploads = []
+        for n in range(1, 5):
+            uploads.append(aiff(
+                os.path.join(folder, f"Peter Gabriel - o-i - {n:02d} Song {n} (Bright-Side Mix).aiff"),
+                3 + n, cover=cover if n == 1 else None,
+                TIT2=f"Song {n} (Bright-Side Mix)", TPE1="Peter Gabriel", TPE2="Peter Gabriel",
+                TALB="i/o", TRCK=f"{n}/4", TPOS="1/1", TDRC="2023",
+            ))
+        floating = aiff(os.path.join(folder, "Floating.aiff"), 2, codec="pcm_f32be",
+                        TIT2="Floating", TPE1="Peter Gabriel", TALB="i/o")
+        share_before = {p: whole(p) for p in uploads + [floating]}
+        inbox = inbox_module()
+        heard = {f"Song {n} (Bright-Side Mix)": inbox.samples(p) for n, p in enumerate(uploads, 1)}
+        self.fetch("--quiet-minutes", "0", "--apply")
+
+        dry = self.run_import()
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertEqual(dry.stdout.count("GÖRS OM TILL FLAC"), 5)
+        self.assertIn("5 görs om till FLAC", dry.stdout)
+        self.assertEqual(len(self.files("staging/demo/incoming")), 5)
+
+        run = self.run_import("--apply")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn(
+            "inkorg demo: 4 importerade (4 i 1 nya album, 0 i 0 befintliga, 0 lösa),"
+            " 0 fanns redan, 0 uppgraderade, 1 väntar på dig, 4 gjordes om till FLAC",
+            run.stdout,
+        )
+        self.assertIn("VÄNTAR Peter Gabriel - o-i/Floating.aiff: ljudet (pcm_f32be)", run.stdout)
+        self.assertEqual(self.files("staging/demo/held"), ["Peter Gabriel - o-i/Floating.aiff"])
+        self.assertEqual(self.files("staging/demo/incoming"), [])
+
+        items = self.db(
+            "SELECT title, artist, albumartist, album, track, format, path FROM items"
+            " WHERE artist = 'Peter Gabriel' ORDER BY track"
+        )
+        self.assertEqual([r[4] for r in items], [1, 2, 3, 4])
+        self.assertEqual({r[5] for r in items}, {"FLAC"})
+        self.assertEqual({(r[1], r[2], r[3]) for r in items}, {("Peter Gabriel", "Peter Gabriel", "i/o")})
+        for title, *_, path in items:
+            filed = os.path.join(self.path("musik"), os.fsdecode(path))
+            self.assertTrue(filed.endswith(".flac"), filed)
+            self.assertEqual(inbox.samples(filed), heard[title])
+            flac = mutagen.File(filed)
+            self.assertEqual(flac.info.bits_per_sample, 24)
+            self.assertEqual(len(flac.pictures), 1 if title.startswith("Song 1 ") else 0)
+        self.assertEqual({p: whole(p) for p in share_before}, share_before)
 
 
 if __name__ == "__main__":

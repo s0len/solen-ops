@@ -26,6 +26,10 @@ importers agree on what "the same recording" means.
 A file bought from the iTunes Store names its buyer. That is removed from the
 copy before it reaches the library; the upload itself is never written to.
 
+AIFF and WAV are made FLAC first, tags and cover included, and the FLAC is only
+kept when it decodes to the very samples the original held. Uncompressed audio
+in any other form than whole-number PCM of at most 24 bits is held.
+
 Without --apply it only prints the plan.
 """
 
@@ -64,6 +68,8 @@ MAX_MINUTES = 45
 SPOKEN = re.compile(r"audio\s*book|ljudbok|talbok|hörbuch|spoken|speech|podcast", re.IGNORECASE)
 SIMILAR = 0.85
 SIMILAR_SECONDS = 5.0
+TO_FLAC = (".aiff", ".aif", ".wav")
+PCM = re.compile(r"pcm_[su](8|16|24)(le|be)?")
 
 CHILD = None
 
@@ -266,6 +272,83 @@ def own_inode(path):
         tmp = path + ".inbox-tmp"
         shutil.copy2(path, tmp)
         os.replace(tmp, path)
+
+
+def tool(*cmd, timeout=900):
+    """Run ffmpeg or ffprobe as the child a SIGTERM takes down: (stdout or None, stderr)."""
+    global CHILD
+    CHILD = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = CHILD.communicate(timeout=timeout)
+        ok = CHILD.returncode == 0
+    except subprocess.TimeoutExpired:
+        CHILD.kill()
+        out, err = CHILD.communicate()
+        ok, err = False, f"{cmd[0]} hann inte klart på {timeout} s".encode()
+    CHILD = None
+    return (out.decode() if ok else None), err.decode(errors="replace").strip()
+
+
+def samples(path):
+    """A hash of the decoded audio: the same for a file and a lossless copy of it."""
+    out, _ = tool(
+        "ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0",
+        "-c:a", "pcm_s32le", "-f", "md5", "-",
+    )
+    return out.strip() if out else None
+
+
+def to_flac(src):
+    """Re-encode uncompressed audio as FLAC beside it, with its tags and cover.
+
+    The original is removed once the FLAC decodes to the same samples: it is a
+    copy, the upload stays in the share. (path of the FLAC, "") or (None, why not).
+    """
+    codec, _ = tool(
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name", "-of", "csv=p=0", src,
+    )
+    codec = (codec or "").strip()
+    if not PCM.fullmatch(codec):
+        return None, f"ljudet ({codec or 'oläsligt'}) går inte att göra om till FLAC utan förlust"
+    dest = unique(os.path.splitext(src)[0] + ".flac")
+    tmp = os.path.join(os.path.dirname(dest), f".{os.path.basename(dest)}.tmp")
+    head = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:a:0"]
+    tail = ["-map_metadata", "0", "-c:a", "flac", "-fflags", "+bitexact", "-f", "flac", tmp]
+    out, err = tool(*head, "-map", "0:v?", "-c:v", "copy", "-disposition:v", "attached_pic", *tail)
+    if out is None:
+        out, err = tool(*head, *tail)
+    try:
+        if out is None:
+            return None, f"ffmpeg kunde inte göra FLAC av den: {(err.splitlines() or ['okänt fel'])[-1]}"
+        want = samples(src)
+        if not want or samples(tmp) != want:
+            return None, "FLAC-kopian lät inte exakt som originalet"
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    os.remove(src)
+    return dest, ""
+
+
+def convert(files, incoming, deadline):
+    """Make the AIFF and WAV files FLAC: (files to plan, held entries, converted, left)."""
+    kept, held, done, left = [], [], 0, 0
+    for src, rel in files:
+        if not src.lower().endswith(TO_FLAC):
+            kept.append((src, rel))
+            continue
+        if deadline and time.time() > deadline:
+            left += 1
+            continue
+        dest, why = to_flac(src)
+        if dest:
+            kept.append((dest, os.path.relpath(dest, incoming)))
+            done += 1
+        else:
+            held.append({"src": src, "rel": rel, "tags": None, "action": "held", "why": why})
+    return kept, held, done, left
 
 
 def collect(incoming, quiet_seconds):
@@ -897,24 +980,37 @@ def main():
         print(f"inkorg {args.name}: inget nytt{tail}")
         return 0
 
+    to_convert = [f for f in files if f[0].lower().endswith(TO_FLAC)]
+    held, converted, unconverted = [], 0, 0
+    if args.apply:
+        deadline = started + args.budget if args.budget else 0
+        files, held, converted, unconverted = convert(files, incoming, deadline)
+    else:
+        files = [f for f in files if f not in to_convert]
+        for _, rel in to_convert:
+            print(f"  GÖRS OM TILL FLAC {rel}")
+
     planner = Planner(args)
     if planner.journal_missing:
         print(f"VARNING stiljournal: {args.changes} saknas eller är tom - inga uppgraderingar görs")
-    entries = planner.plan(files)
+    entries = planner.plan(files) + held
     show(entries, args.library)
 
     if not args.apply:
         counts = collections.Counter(e["action"] for e in entries)
-        print(
+        line = (
             f"inkorg {args.name}: {len(entries)} filer: {counts['album']} i nya album,"
             f" {counts['join']} kompletterar album, {counts['loose']} lösa,"
             f" {counts['dup']} finns redan, {counts['upgrade']} uppgraderar, {counts['held']} väntar"
         )
+        if to_convert:
+            line += f", {len(to_convert)} görs om till FLAC och planeras först då"
+        print(line)
         print("TORRKÖRNING - inget ändrat. Kör med --apply.")
         return 0
 
     runner = Runner(args, planner, started)
-    left = runner.run(entries)
+    left = runner.run(entries) + unconverted
     for line in runner.held_lines:
         print(line)
     c = runner.count
@@ -931,6 +1027,8 @@ def main():
         summary += f", {alike} liknar spår som redan finns"
     if c["utgivningsdatum"]:
         summary += f", {c['utgivningsdatum']} äldre spår fick utgivningsdatum"
+    if converted:
+        summary += f", {converted} gjordes om till FLAC"
     if left:
         summary += f", {left} kvar till nästa körning"
     if waiting:
