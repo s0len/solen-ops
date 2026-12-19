@@ -9,7 +9,7 @@ dependencies = [
   "opencv-contrib-python-headless==5.1.0.95",
   "pillow==13.0.0",
   "pyyaml",
-  "rapidfuzz==3.14.7",
+  "rapidfuzz==4.0.1",
   "torch==2.15.0",
   "torchvision",
 ]
