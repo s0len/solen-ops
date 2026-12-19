@@ -758,7 +758,7 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "max by (instance, device, model_name, serial_number, firmware_version, interface) (smartctl_device{instance=~\"$node\", device=~\"$device\"})",
+              "expr": "max by (instance, device, model_name, serial_number, firmware_version, interface, heatsink) (smartctl_device{instance=~\"$node\", device=~\"$device\"})",
               "refId": "A",
               "range": false,
               "instant": true,
@@ -873,7 +873,7 @@ data:
               "format": "table"
             }
           ],
-          "description": "En rad per fysisk disk. Nod, modell, serienummer och firmware joinas in från smartctl_device så raden går att koppla till hårdvara utan att gissa.",
+          "description": "En rad per fysisk disk. Nod, modell, serienummer, firmware och kylning joinas in från smartctl_device så raden går att koppla till hårdvara utan att gissa.",
           "options": {
             "showHeader": true,
             "cellHeight": "sm",
@@ -920,6 +920,7 @@ data:
                   "serial_number": "Serienummer",
                   "firmware_version": "Firmware",
                   "interface": "Buss",
+                  "heatsink": "Kylning",
                   "Value #B": "Temp",
                   "Value #C": "Slitage",
                   "Value #D": "Reserv",
@@ -931,21 +932,22 @@ data:
                   "Value #J": "SMART"
                 },
                 "indexByName": {
-                  "Nod": 0,
-                  "Enhet": 1,
-                  "Modell": 2,
-                  "Serienummer": 3,
-                  "Firmware": 4,
-                  "Buss": 5,
-                  "Temp": 6,
-                  "Slitage": 7,
-                  "Reserv": 8,
-                  "Reservtröskel": 9,
-                  "Drifttid": 10,
-                  "Skrivet": 11,
-                  "Strömcykler": 12,
-                  "Mediafel": 13,
-                  "SMART": 14
+                  "instance": 0,
+                  "device": 1,
+                  "model_name": 2,
+                  "serial_number": 3,
+                  "firmware_version": 4,
+                  "interface": 5,
+                  "Value #B": 6,
+                  "heatsink": 7,
+                  "Value #C": 8,
+                  "Value #D": 9,
+                  "Value #E": 10,
+                  "Value #F": 11,
+                  "Value #G": 12,
+                  "Value #H": 13,
+                  "Value #I": 14,
+                  "Value #J": 15
                 }
               }
             }
@@ -1043,10 +1045,10 @@ data:
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "smartctl_device_temperature{instance=~\"$node\", device=~\"$device\", temperature_type=\"current\"} * on(instance, device) group_left(model_name, serial_number, firmware_version) smartctl_device",
+              "expr": "smartctl_device_temperature{instance=~\"$node\", device=~\"$device\", temperature_type=\"current\"} * on(instance, device) group_left(model_name, serial_number, firmware_version, heatsink) smartctl_device",
               "refId": "A",
               "range": true,
-              "legendFormat": "{{instance}} · {{device}} · {{model_name}}"
+              "legendFormat": "{{instance}} · {{device}} · {{model_name}} · {{heatsink}}"
             }
           ],
           "options": {
@@ -1068,7 +1070,7 @@ data:
               "hideZeros": false
             }
           },
-          "description": "Streckade linjer: 60 °C (varning) och 65 °C (kritisk), samma trösklar som larmen. Legenden visar nod, enhet och modell."
+          "description": "Streckade linjer: 60 °C (varning) och 65 °C (kritisk), samma trösklar som larmen. Legenden visar nod, enhet, modell och kylning."
         },
         {
           "id": 9,

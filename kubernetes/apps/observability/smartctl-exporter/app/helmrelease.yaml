@@ -39,5 +39,21 @@ spec:
         - action: replace
           sourceLabels: ["__meta_kubernetes_pod_node_name"]
           targetLabel: instance
+      metricRelabelings:
+        - action: replace
+          sourceLabels: ["__name__"]
+          regex: smartctl_device
+          targetLabel: heatsink
+          replacement: ingen kylfläns
+        - action: replace
+          sourceLabels: ["__name__", "serial_number"]
+          regex: smartctl_device;(S5GXNF1R887620N|S7HENJ0Y238912Z)
+          targetLabel: heatsink
+          replacement: kylfläns
+        - action: replace
+          sourceLabels: ["__name__", "serial_number"]
+          regex: smartctl_device;S7HENJ0Y238839X
+          targetLabel: heatsink
+          replacement: tunn kylfläns
     prometheusRules:
       enabled: false
