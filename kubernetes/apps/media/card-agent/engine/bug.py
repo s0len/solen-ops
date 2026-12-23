@@ -30,7 +30,7 @@ def find(frame_paths, box=None, min_share=0.6, pad=12):
     corners = ((y0, y0 + int(ch * .22), x0 + int(cw * .70), x1), (y0, y0 + int(ch * .22), x0, x0 + int(cw * .30)),
                (y1 - int(ch * .22), y1, x0 + int(cw * .70), x1), (y1 - int(ch * .22), y1, x0, x0 + int(cw * .30)))
     for cy0, cy1, cx0, cx1 in corners:
-        c = freq[cy0:cy1, cx0:cx1] >= min_share
+        c = largest_group(freq[cy0:cy1, cx0:cx1] >= min_share)
         if c.sum() > 120:
             mask[cy0:cy1, cx0:cx1] |= c
     ys, xs = np.nonzero(mask)
@@ -42,6 +42,18 @@ def find(frame_paths, box=None, min_share=0.6, pad=12):
     out = np.zeros((H, W), bool)
     out[max(0, by0 - pad):min(H, by1 + pad), max(0, bx0 - pad):min(W, bx1 + pad)] = True
     return out
+
+
+def largest_group(c, gap=12):
+    if not c.any():
+        return c
+    import cv2
+    grown = cv2.dilate(c.astype(np.uint8), np.ones((2 * gap + 1, 2 * gap + 1), np.uint8))
+    n, lab = cv2.connectedComponents(grown, connectivity=8)
+    if n <= 2:
+        return c
+    counts = np.bincount(lab[c], minlength=n)
+    return c & (lab == counts[1:].argmax() + 1)
 
 
 def save_mask(mask, path):
