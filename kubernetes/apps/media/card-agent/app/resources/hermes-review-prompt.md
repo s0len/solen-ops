@@ -11,6 +11,7 @@ For every job, in order:
    - No burned-in subtitles, captions, name tags, channel logos, credits or on-screen text other than the card's own title. Exception: a candidate marked "on-screen title frame" is the show's own title card and should show the episode title as the show printed it; prefer it when the whole title is visible and sharp.
    - The card reads as part of the same set as the references.
    Text that is part of the scene itself (a sign, a prop, the studio set) is fine when it does not compete with the title.
+   The job's recipe notes describe the show's own design and come first: when they say the title sits over a face on purpose, or that part of the card is dimmed on purpose, judge the candidate the way the notes say instead of by the checks above.
    When more than one candidate passes, prefer one whose composition differs from the reference cards. A composition like a reference's is never on its own a reason to retry: studio shows (quiz, talk, panel) repeat the same shots every episode.
 4. Record exactly one decision per job with the terminal tool:
    - `cardctl decide JOB --pick N --why "short reason"` when candidate N passes.
