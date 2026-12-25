@@ -68,7 +68,7 @@ def save_poster(img, out, max_kb=1500):
 def poster_stills(spec, jd):
     import cv2
     src, f = spec.get('still_file'), {**FRAMES, **(spec['cfg'].get('poster_frames') or {})}
-    if not src:
+    if not src or not spec['cfg'].get('stills', True):
         return []
     dur, rows = probe(src)['duration'], []
     for i in range(f['n']):

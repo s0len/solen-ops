@@ -85,6 +85,16 @@ class Art(unittest.TestCase):
         self.assertFalse(any('unlock' in p for p in calls))
 
 
+class PosterStills(unittest.TestCase):
+    def test_a_family_without_stills_never_opens_the_file(self):
+        src = (ENGINE / 'sport/render_job.py').read_text()
+        body = src[src.index('def poster_stills'):src.index('def poster(')]
+        ns = {'FRAMES': {'n': 1, 'lo': 0, 'hi': 1}, 'probe': mock.Mock(side_effect=AssertionError('opened')), 'grab': None, 'score_frame': None}
+        with mock.patch.dict(sys.modules, {'cv2': mock.Mock()}):
+            exec(body, ns)
+            self.assertEqual(ns['poster_stills']({'still_file': '/x.mkv', 'cfg': {'stills': False}}, Path('/tmp')), [])
+
+
 class Flow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
