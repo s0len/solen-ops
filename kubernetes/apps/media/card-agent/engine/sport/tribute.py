@@ -75,6 +75,18 @@ def pick_winner(results, mode):
     return next(r for r in reversed(firsts) if wins[r['idPlayer']] == top)
 
 
+def champion(events):
+    """(final, 'Home' or 'Away'): the final is TheSportsDB round 200, and a shootout is in the Extra scores."""
+    finals = [e for e in events if str(e.get('intRound')) == '200']
+    if len(finals) != 1:
+        return None
+    for h, a in (('intHomeScoreExtra', 'intAwayScoreExtra'), ('intHomeScore', 'intAwayScore')):
+        x, y = finals[0].get(h), finals[0].get(a)
+        if x not in (None, '') and y not in (None, '') and int(x) != int(y):
+            return finals[0], 'Home' if int(x) > int(y) else 'Away'
+    return None
+
+
 class Winners:
     GAP = 2.1
 
@@ -104,6 +116,8 @@ class Winners:
     def find(self, slug, season, seasons, cfg):
         """('ok', tribute), ('pending', None) while the last edition is undecided, ('none', None) for a new event.
         Never looks at the show's own year."""
+        if cfg.get('winner') == 'champion':
+            return self.reigning(slug, season, cfg)
         today = dt.date.today().isoformat()
         for year in previous_seasons(slug):
             events = self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
@@ -123,12 +137,29 @@ class Winners:
                 return 'ok', self.describe(win, done[-1], year)
         return 'none', None
 
+    def reigning(self, slug, season, cfg):
+        if not re.search(cfg['rounds'], season['title'], re.I):
+            return 'none', None
+        year = (previous_seasons(slug, 1) or [None])[0]
+        if not year:
+            return 'none', None
+        events = self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
+        final = next((e for e in events if str(e.get('intRound')) == '200'), None)
+        full = (self.get(f"lookupevent.php?id={final['idEvent']}").get('events') or []) if final else []
+        got = champion(full) if final and final.get('dateEvent', '9') < dt.date.today().isoformat() else None
+        if not got:
+            return 'pending', None
+        e, side = got
+        return 'ok', {'event': e['strEvent'], 'year': int(e['dateEvent'][:4]), 'season': year, 'date': e['dateEvent'], 'winner': e[f'str{side}Team'],
+                      'team': e[f'str{side}Team'], 'country': None, 'number': None, 'detail': None,
+                      'images': dict.fromkeys(('cutout', 'render', 'thumb', 'fanart'))}
+
     def describe(self, win, event, year):
         p = (self.get(f"lookupplayer.php?id={win['idPlayer']}").get('players') or [{}])[0]
         team = (self.get(f"lookupteam.php?id={win['idTeam']}").get('teams') or [{}])[0] if win.get('idTeam') else {}
         images = {k: self.image(p.get(f) or '') for k, f in
                   (('cutout', 'strCutout'), ('render', 'strRender'), ('thumb', 'strThumb'), ('fanart', 'strFanart1'))}
-        return {'event': event['strEvent'], 'year': int((event.get('dateEvent') or year)[:4]), 'season': year,
+        return {'event': event['strEvent'], 'year': int((event.get('dateEvent') or year)[:4]), 'season': year, 'date': event.get('dateEvent'),
                 'winner': p.get('strPlayer') or win['strPlayer'], 'team': (team.get('strTeam') or '').strip() or None, 'country': p.get('strNationality') or win.get('strCountry'),
                 'number': None, 'detail': win.get('strDetail'), 'images': images}
 

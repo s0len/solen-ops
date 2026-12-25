@@ -102,7 +102,7 @@ and their assets. Every job renders in a fresh process.
 | Field | Meaning |
 | --- | --- |
 | `match` | full-match regexes on the tvsportsdb show slug |
-| `tribute` | `{"league": TheSportsDB id, "winner": "race" or "most_wins"}`; leave out when posters honour nobody |
+| `tribute` | `{"league": TheSportsDB id, "winner": "race" or "most_wins"}`, or `{"league", "winner": "champion", "rounds": regex}`: the club that won last season's final, only on rounds whose title matches. Leave out when posters honour nobody |
 | `frames`, `poster_frames` | `{"n", "lo", "hi"}`: where stills are taken; keep `hi` away from the finish |
 | `sessions` | `[{"match": regex on the episode title, "lo", "hi", "source", "stills", "candidates"}]`, first hit wins. `source` is a regex: stills come from an earlier session that matches it. `"stills": false` renders without a still |
 | `candidates`, `channel_logo`, `notes` | as in `agent.json`; `channel_logo` is `off` by default |

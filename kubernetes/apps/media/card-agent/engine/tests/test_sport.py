@@ -42,6 +42,26 @@ class Tribute(unittest.TestCase):
         self.assertEqual(tribute.pick_winner([[r('a')], [r('b')]], 'most_wins')['idPlayer'], 'b')
         self.assertIsNone(tribute.pick_winner([[r('a'), r('b')]], None))
 
+    def test_champion_by_score_then_shootout(self):
+        f = lambda **k: {'intRound': '200', 'intHomeScore': '1', 'intAwayScore': '1', **k}
+        self.assertEqual(tribute.champion([f(intHomeScoreExtra='4', intAwayScoreExtra='3')])[1], 'Home')
+        self.assertEqual(tribute.champion([f(intAwayScore='2')])[1], 'Away')
+        self.assertIsNone(tribute.champion([f()]))
+        self.assertIsNone(tribute.champion([{'intRound': '150', 'intHomeScore': '1', 'intAwayScore': '0'}]))
+
+    def test_reigning_champion_only_in_knockout_rounds(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = tribute.Winners(d, key='k')
+            e = {'intRound': '200', 'idEvent': '1', 'strEvent': 'A vs B', 'strHomeTeam': 'A', 'strAwayTeam': 'B', 'dateEvent': '2026-05-30',
+                 'intHomeScore': '0', 'intAwayScore': '1'}
+            w.get = lambda p: {'events': [e]}
+            cfg = {'league': 1, 'winner': 'champion', 'rounds': r'final|round of'}
+            self.assertEqual(w.find('x-2026-2027', {'title': 'Matchday 1'}, [], cfg), ('none', None))
+            got = w.find('x-2026-2027', {'title': 'Quarter-finals'}, [], cfg)
+            self.assertEqual((got[0], got[1]['winner'], got[1]['year']), ('ok', 'B', 2026))
+            e['dateEvent'] = '2999-01-01'
+            self.assertEqual(w.find('x-2026-2027', {'title': 'Final'}, [], cfg), ('pending', None))
+
     def test_never_the_shows_own_year(self):
         self.assertEqual(tribute.previous_seasons('formula-1-2027', 2), ['2026', '2025'])
         self.assertEqual(tribute.previous_seasons('formula-e-2026-2027', 1), ['2025-2026'])
@@ -167,6 +187,23 @@ class Flow(unittest.TestCase):
             items = self.decide('formula-1-2026__S01E02', action='pick', pick=1)
         self.assertEqual(items['episode:9']['status'], 'existing')
         self.db.set_image.assert_not_called()
+
+    def test_fresh_winner_waits_then_goes_up(self):
+        today = worker.dt.date.today()
+        self.trib = ('ok', {**self.trib[1], 'date': (today - worker.dt.timedelta(days=2)).isoformat()})
+        self.db.set_image.return_value = 'u'
+        with mock.patch.object(worker, 'LIVE', {'formula-1'}):
+            worker.Cycle().run()
+            items = self.decide('formula-1-2026__S01E00', action='pick', pick=1)
+            self.assertEqual(items['season:291']['status'], 'shadow')
+            worker.promote()
+            self.db.set_image.assert_not_called()
+            s = worker.load_state()
+            s['items']['season:291']['meta']['not_before'] = today.isoformat()
+            worker.write_json(worker.STATE, s)
+            worker.promote()
+        self.assertEqual(worker.load_state()['items']['season:291']['status'], 'delivered')
+        self.db.set_image.assert_called_once()
 
     def test_retries_then_held(self):
         for _ in range(worker.MAX_RETRIES + 1):

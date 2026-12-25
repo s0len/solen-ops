@@ -44,6 +44,7 @@ POSTER_SWEEP = int(E('SPORT_POSTER_SWEEP_SECONDS', '10800'))
 MAX_JOBS = int(E('SPORT_MAX_JOBS_PER_CYCLE', '4'))
 MAX_PENDING = int(E('SPORT_MAX_PENDING', '8'))
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
+POSTER_DELAY_DAYS = int(E('SPORT_POSTER_DELAY_DAYS', '7'))
 MAX_ERRORS = int(E('SPORT_MAX_ERRORS', '3'))
 SETTLE = int(E('SPORT_FILE_SETTLE_SECONDS', '120'))
 OWN_ART = E('SPORT_OWN_ART_HOST', 'pub-fd61494d840c4273af7d86d7a8a10e0f.r2.dev')
@@ -321,7 +322,8 @@ class Cycle:
         full = {**season, 'episodes': eps, 'tribute': trib}
         still = self.tribute_file(show['slug'], season, trib, cfg)
         extra = {'season_id': season['id'], 'season': season['title'],
-                 'tribute': f"{trib['winner']} ({trib['team'] or 'no team'}), {trib['season']}" if trib else None}
+                 'tribute': f"{trib['winner']} ({trib['team'] or 'no team'}), {trib['season']}" if trib else None,
+                 'not_before': (dt.date.fromisoformat(trib['date']) + dt.timedelta(days=POSTER_DELAY_DAYS)).isoformat() if trib and trib.get('date') else None}
         self.submit(key, base, recipe, 'poster', show, {'season': full, 'still_file': still}, extra)
         return None
 
@@ -405,8 +407,13 @@ def upload(db, meta, src):
     return row, lambda: db.set_image(kind, row['id'], meta['slug'], *num, Path(src).read_bytes(), meta['job'] + '.jpg', row['version'])
 
 
+def too_early(meta):
+    """A poster naming a fresh winner waits, so the public site gives nothing away."""
+    return (meta.get('not_before') or '') > dt.date.today().isoformat()
+
+
 def deliver(state, meta, src):
-    if not is_live(meta['family']):
+    if not is_live(meta['family']) or too_early(meta):
         dst = shadow_path(meta)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
@@ -479,7 +486,7 @@ def promote():
     """A family that went live: upload its shadow pictures that the owner left in the folder."""
     state, n = load_state(), 0
     for v in state['items'].values():
-        if v.get('status') != 'shadow' or not is_live(v['family']):
+        if v.get('status') != 'shadow' or not is_live(v['family']) or too_early(v['meta']):
             continue
         if not Path(v['file']).exists():
             v.update(status='held', held_at=time.time(), since=iso(), reason='the owner removed the shadow picture')

@@ -14,6 +14,9 @@ pod, PVC, Hermes login, memory and review prompt.
   earlier session of the same weekend.
 - **Season posters honour the winner of the last edition.** As soon as this year's event is decided, next year's poster
   is made. A new event gets a poster without a winner when its first file lands.
+  It is uploaded 7 days after the event (`SPORT_POSTER_DELAY_DAYS`), so the public site gives nothing away.
+- **Knockout rounds** (Champions League, NFL) honour the reigning champion and never show who got through. League rounds
+  and UFC cards show the matchups.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
