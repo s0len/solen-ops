@@ -5,7 +5,7 @@ tvsportsdb, where Plex reads them. It is the sport sibling of `media/card-agent`
 pod, PVC, Hermes login, memory and review prompt.
 
 - **worker** (`card-agent/engine/sport/worker.py`, uid 568): every 5 minutes lists `/data/media/sport`, finds each
-  file's episode in tvsportsdb, renders up to three candidates and delivers the reviewer's pick.
+  file's episode in tvsportsdb, renders up to five candidates and delivers the reviewer's pick.
 - **hermes**: a cron job every 10 minutes, woken only when candidates wait. It has no NAS, cluster token or secrets.
 
 ## Rules (owner, 2026-12-25)
