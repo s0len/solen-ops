@@ -212,6 +212,18 @@ class Flow(unittest.TestCase):
         self.assertEqual(worker.load_state()['items']['season:291']['status'], 'delivered')
         self.db.set_image.assert_called_once()
 
+    def test_poster_without_winner_takes_its_still_from_the_event(self):
+        self.trib = ('none', None)
+        cfg = worker.HOME / 'recipes/formula-1/sport.json'
+        for pattern, want in (('^qualifying$', None), ('^race$', str(self.file))):
+            cfg.write_text(json.dumps({'family': 'formula-1', 'match': [r'formula-1-20\d\d'], 'poster_source': pattern}))
+            worker.write_json(worker.STATE, {'items': {}})
+            c = worker.Cycle()
+            with mock.patch.object(c, 'submit') as sub:
+                c.run()
+            stills = [a[0][5]['still_file'] for a in sub.call_args_list if a[0][3] == 'poster']
+            self.assertEqual(stills, [want] if want else [])
+
     def test_retries_then_held(self):
         for _ in range(worker.MAX_RETRIES + 1):
             worker.Cycle().run()

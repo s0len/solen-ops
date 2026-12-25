@@ -318,14 +318,22 @@ class Cycle:
             if cur.get('status') != 'retry':
                 self.mark(key, 'queued', **base)
             return 'full'
+        still = self.tribute_file(show['slug'], season, trib, cfg)
+        if not trib and cfg.get('poster_source'):
+            still = self.own_file(base['show'], season['number'], cfg['poster_source'])
+            if not still:
+                return self.mark(key, 'waiting', **base, reason='waits for a file to take the still from')
         eps = self.episodes(show['slug'], season['number'])
         full = {**season, 'episodes': eps, 'tribute': trib}
-        still = self.tribute_file(show['slug'], season, trib, cfg)
         extra = {'season_id': season['id'], 'season': season['title'],
                  'tribute': f"{trib['winner']} ({trib['team'] or 'no team'}), {trib['season']}" if trib else None,
                  'not_before': (dt.date.fromisoformat(trib['date']) + dt.timedelta(days=POSTER_DELAY_DAYS)).isoformat() if trib and trib.get('date') else None}
         self.submit(key, base, recipe, 'poster', show, {'season': full, 'still_file': still}, extra)
         return None
+
+    def own_file(self, show, number, pattern):
+        hits = [f for f in self.files if f['show'] == show and f['s'] == number and re.search(pattern, f['title'], re.I)]
+        return max(hits, key=lambda f: f['e'])['path'] if hits else None
 
     def tribute_file(self, slug, season, trib, cfg):
         if not trib:
