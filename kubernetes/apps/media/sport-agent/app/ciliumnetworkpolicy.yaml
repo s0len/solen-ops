@@ -1,0 +1,55 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sport-agent
+spec:
+  # Egress only: the pod holds the OpenAI login plus Plex and tvsportsdb credentials.
+  # NFS is mounted by the kubelet and is not pod egress.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: sport-agent
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: default
+            app.kubernetes.io/name: tvsportsdb
+            app.kubernetes.io/controller: backend
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: media
+            app.kubernetes.io/name: plex
+      toPorts:
+        - ports:
+            - port: "32400"
+              protocol: TCP
+    # chatgpt.com + auth.openai.com: the Hermes login. thesportsdb.com: last year's winners and their pictures.
+    # r2.dev: existing tvsportsdb art, compared with the known placeholders.
+    - toFQDNs:
+        - matchName: chatgpt.com
+        - matchName: auth.openai.com
+        - matchName: www.thesportsdb.com
+        - matchName: r2.thesportsdb.com
+        - matchName: pub-fd61494d840c4273af7d86d7a8a10e0f.r2.dev
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

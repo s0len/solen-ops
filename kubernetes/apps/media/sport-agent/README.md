@@ -1,0 +1,69 @@
+# sport-agent
+
+Makes an **episode card** for every new sport file and a **season poster** for every event, and uploads them to
+tvsportsdb, where Plex reads them. It is the sport sibling of `media/card-agent`: same image, same engine, but its own
+pod, PVC, Hermes login, memory and review prompt.
+
+- **worker** (`card-agent/engine/sport/worker.py`, uid 568): every 5 minutes lists `/data/media/sport`, finds each
+  file's episode in tvsportsdb, renders up to three candidates and delivers the reviewer's pick.
+- **hermes**: a cron job every 10 minutes, woken only when candidates wait. It has no NAS, cluster token or secrets.
+
+## Rules (owner, 2026-12-25)
+
+- **No spoilers.** No score, standings, podium, trophy or celebration on a card. Shows after a race take stills from an
+  earlier session of the same weekend.
+- **Season posters honour the winner of the last edition.** As soon as this year's event is decided, next year's poster
+  is made. A new event gets a poster without a winner when its first file lands.
+- **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
+  art stays; the row is read again right before every upload.
+- FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
+
+## Going live
+
+`SPORT_LIVE` in `app/helmrelease.yaml` lists the families that upload (`formula-1,motogp`, or `all`). Every other family
+only writes to `Granska-kort/sport/<family>/{kort,posters}`. When a family goes live, the shadow pictures still in that
+folder are uploaded; one you deleted is held instead.
+
+## How an image is uploaded
+
+As the web editor does it: `POST /media/upload` with the numeric row id, then `PUT url_poster` on the row. Only the PUT
+writes a revision (so it can be reverted) and locks the field against the sync. The lock stays on episodes. On seasons it
+is removed again, because a locked season is never pruned when a calendar changes, and the sync sets no season posters.
+
+API keys on tvsportsdb only raise the rate limit and give no role, so the agent logs in as its own editor user
+(`HERMES_USER`, `HERMES_PASS` in the 1Password item `tvsportsdb`, no 2FA). Afterwards it asks Plex to refresh that item.
+
+Season rows get renumbered to other events (F1 round 23 went from Qatar to Abu Dhabi). The agent remembers which event
+a poster was made for and makes a new one when the row changes. A file whose title differs from its row is never carded.
+
+## Winners
+
+From TheSportsDB (`engine/sport/tribute.py`): the last edition is found by event name, then by venue, up to three years
+back. The show's own year is never read. Double-headers match race by race. Each family says how a winner is chosen.
+
+## Held items
+
+`SportAgentItemHeld` goes to Pushover when no candidate passes after three rounds or a render fails three times. Look in
+`/exchange/done/<job>`, then either publish the recipe again (releases the family's held items) or deliver one by hand in
+the worker container:
+
+`mv /exchange/done/<job> /exchange/pending/<job> && cardctl decide <job> --pick N --why "..."`
+
+## Where to look
+
+`/posters/_maker/sport-engine/agent/`: `status.json`, `held.json`, `waiting.json`, `recent.json`, `missing-assets.json`
+(badges and flags a hook lacks) and `uncovered.json` (shows with no recipe). `touch run-now` starts a cycle.
+
+## The login
+
+Its own login, never shared with another pod:
+
+```sh
+kubectl -n media exec -it deploy/sport-agent -c hermes -- /command/s6-setuidgid hermes hermes auth add openai-codex
+```
+
+## Changing things
+
+- **A look:** publish from the workstation, no commit needed; see "Sport recipes" in `card-agent/engine/RECIPES.md`.
+- **The engine:** commit; `Card Agent Image` builds it; bump the tag in both `card-agent` and `sport-agent`.
+- **The review prompt:** `app/resources/hermes-review-prompt.md`; the job is recreated on the next pod start.

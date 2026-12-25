@@ -1,0 +1,258 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app sport-agent
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+
+  values:
+    controllers:
+      sport-agent:
+        # State, the exchange dir and the Hermes login share one RWO claim.
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+
+        initContainers:
+          init:
+            image: &image
+              repository: ghcr.io/s0len/card-agent
+              tag: sha-70b8c6b@sha256:2204affad8fc84e68b77e8100eca631630bf82190f5f0f12cb1eb61aecc4d579
+            args: ["bash", "/opt/config-template/hermes-init.sh"]
+            env:
+              TZ: ${TIMEZONE}
+              API_SERVER_KEY: &apiServerKeySentinel disabled
+            securityContext: &hermesSecurityContext
+              # The Hermes entrypoint only accepts uid 0 or 10000 and drops to 10000 itself.
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
+              allowPrivilegeEscalation: true
+              readOnlyRootFilesystem: true
+              capabilities:
+                add: ["CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE"]
+            resources: &initResources
+              requests:
+                cpu: 25m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+          cron-bootstrap:
+            dependsOn: init
+            image: *image
+            args: ["bash", "/opt/config-template/hermes-cron-bootstrap.sh"]
+            env:
+              TZ: ${TIMEZONE}
+              API_SERVER_KEY: *apiServerKeySentinel
+              SRC_DIR: /opt/config-template
+            securityContext: *hermesSecurityContext
+            resources: *initResources
+
+        containers:
+          worker:
+            image: *image
+            command: ["/opt/cards/.venv/bin/python", "/opt/cards/engine/sport/worker.py", "serve"]
+            env:
+              TZ: ${TIMEZONE}
+              PORT: &port 8080
+              HOME: /opt/cards/home
+              # Families that upload to tvsportsdb, comma separated ("all" for every one). The rest go to Granska-kort/sport.
+              SPORT_LIVE: ""
+              SPORT_IGNORE_SHOWS: FIFA World Cup 2026
+              CARDS_EXCHANGE: /exchange
+              CARDS_STATE: /state/state.json
+              CARDS_WORK: /work
+              CARDS_TMP: /work/tmp
+              TVSPORTSDB_URL: http://tvsportsdb-backend.default.svc.cluster.local:8000/api/v1
+              PLEX_URL: http://plex.media.svc.cluster.local:32400
+              PYTHONUNBUFFERED: "1"
+              PYTHONDONTWRITEBYTECODE: "1"
+              OMP_NUM_THREADS: "2"
+            envFrom:
+              - secretRef:
+                  name: sport-agent-secret
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: { path: /healthz, port: *port }
+                  periodSeconds: 60
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: false
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: { path: /healthz, port: *port }
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+            securityContext:
+              runAsUser: 568
+              runAsGroup: 10000
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            resources:
+              requests:
+                cpu: 200m
+                memory: 512Mi
+              limits:
+                memory: 4Gi
+
+          hermes:
+            image: *image
+            args: ["gateway", "run"]
+            env:
+              TZ: ${TIMEZONE}
+              API_SERVER_KEY: *apiServerKeySentinel
+              TERMINAL_CWD: /opt/data/workspace
+              HOME: /opt/data
+              CARDS_EXCHANGE: /opt/data/exchange
+            probes:
+              liveness:
+                enabled: false
+              readiness:
+                enabled: false
+              startup:
+                enabled: false
+            securityContext: *hermesSecurityContext
+            resources:
+              requests:
+                cpu: 50m
+                memory: 256Mi
+              limits:
+                memory: 1536Mi
+
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 10000
+        fsGroup: 10000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+    service:
+      app:
+        controller: *app
+        ports:
+          http:
+            port: *port
+
+    serviceMonitor:
+      app:
+        serviceName: *app
+        endpoints:
+          - port: http
+            scheme: http
+            path: /metrics
+            interval: 1m
+            scrapeTimeout: 10s
+
+    persistence:
+      config-template:
+        type: configMap
+        name: sport-agent-hermes-configmap
+        defaultMode: 0555
+        advancedMounts:
+          sport-agent:
+            init:
+              - path: /opt/config-template
+                readOnly: true
+            cron-bootstrap:
+              - path: /opt/config-template
+                readOnly: true
+      # Hermes owns the whole claim (its login lives at the root); the worker sees two subdirectories only.
+      data:
+        existingClaim: *app
+        advancedMounts:
+          sport-agent:
+            init:
+              - path: /opt/data
+            cron-bootstrap:
+              - path: /opt/data
+            hermes:
+              - path: /opt/data
+            worker:
+              - path: /exchange
+                subPath: exchange
+              - path: /state
+                subPath: worker
+      posters:
+        type: nfs
+        server: ${TRUENAS_IP}
+        path: /mnt/rust/data/posters
+        advancedMounts:
+          sport-agent:
+            worker:
+              - path: /mnt/truenas/data/posters
+      media:
+        type: nfs
+        server: ${TRUENAS_IP}
+        path: /mnt/rust/data/media
+        advancedMounts:
+          sport-agent:
+            worker:
+              - path: /mnt/truenas/data/media
+                readOnly: true
+      work:
+        type: emptyDir
+        sizeLimit: 6Gi
+        advancedMounts:
+          sport-agent:
+            worker:
+              - path: /work
+      worker-tmp:
+        type: emptyDir
+        sizeLimit: 256Mi
+        advancedMounts:
+          sport-agent:
+            worker:
+              - path: /tmp
+      hermes-tmp:
+        type: emptyDir
+        sizeLimit: 512Mi
+        advancedMounts:
+          sport-agent:
+            init:
+              - path: /tmp
+            cron-bootstrap:
+              - path: /tmp
+            hermes:
+              - path: /tmp
+      hermes-run:
+        type: emptyDir
+        sizeLimit: 32Mi
+        advancedMounts:
+          sport-agent:
+            init:
+              - path: /run
+            cron-bootstrap:
+              - path: /run
+            hermes:
+              - path: /run

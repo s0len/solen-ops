@@ -33,6 +33,7 @@ resources:
   - ./prowlarr/ks.yaml
   - ./seerr/ks.yaml
   - ./shortlist/ks.yaml
+  - ./sport-agent/ks.yaml
   - ./tunesynctool/ks.yaml
   - ./unpackerr/ks.yaml
   - ./upbrr/ks.yaml

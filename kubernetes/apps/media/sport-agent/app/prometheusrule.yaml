@@ -1,0 +1,53 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sport-agent-rules
+spec:
+  groups:
+    - name: sport-agent.rules
+      rules:
+        - alert: SportAgentHeartbeatStale
+          expr: sport_agent_hermes_heartbeat_timestamp_seconds > 0 and time() - sport_agent_hermes_heartbeat_timestamp_seconds > 93600
+          for: 15m
+          annotations:
+            summary: The sport agent's Hermes login has not answered for {{ $value | humanizeDuration }}
+            description: >-
+              The daily heartbeat of media/sport-agent is stale, so its OpenAI login has died or the
+              Hermes scheduler stopped. Log in again with the steps in kubernetes/apps/media/sport-agent/README.md.
+          labels:
+            severity: warning
+
+        - alert: SportAgentReviewStuck
+          expr: sport_agent_pending_oldest_seconds > 14400
+          for: 15m
+          annotations:
+            summary: Rendered sport artwork has waited {{ $value | humanizeDuration }} for review
+            description: >-
+              The review cron of media/sport-agent runs every 10 minutes, so a job this old means Hermes is failing
+              on it, or the tvsportsdb upload is. Read /opt/data/cron/output in the hermes container and the worker log.
+          labels:
+            severity: warning
+
+        - alert: SportAgentWorkerDown
+          expr: up{job="sport-agent"} == 0 or absent(up{job="sport-agent"})
+          for: 30m
+          annotations:
+            summary: The sport agent worker has been unreachable for 30 minutes
+            description: >-
+              No new sport file gets a card while the worker is down. Check the pod with
+              kubectl -n media describe pod -l app.kubernetes.io/name=sport-agent
+          labels:
+            severity: warning
+
+        - alert: SportAgentItemHeld
+          expr: sport_agent_held_item > 0
+          for: 5m
+          annotations:
+            summary: "{{ $labels.show }} {{ $labels.code }} got no sport artwork"
+            description: >-
+              The sport agent stopped on {{ $labels.show }} {{ $labels.code }} ({{ $labels.title }}) and waits for a
+              person: {{ $labels.reason }}. E00 is the season poster. See "Held items" in kubernetes/apps/media/sport-agent/README.md.
+          labels:
+            severity: warning

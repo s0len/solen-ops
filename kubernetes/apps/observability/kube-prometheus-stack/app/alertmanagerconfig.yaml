@@ -25,8 +25,8 @@ spec:
       - receiver: pushover
         matchers:
           - name: alertname
-            value: CardAgentEpisodeHeld
-            matchType: =
+            value: CardAgentEpisodeHeld|SportAgentItemHeld
+            matchType: "=~"
       # One Alert Group per ReplicationSource, so a second wedged backup gets
       # its own Incident Issue instead of a comment on the first one's.
       - receiver: alert-agent
