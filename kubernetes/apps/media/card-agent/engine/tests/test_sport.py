@@ -49,6 +49,13 @@ class Tribute(unittest.TestCase):
         self.assertIsNone(tribute.champion([f()]))
         self.assertIsNone(tribute.champion([{'intRound': '150', 'intHomeScore': '1', 'intAwayScore': '0'}]))
 
+    def test_series_champion_needs_four_wins(self):
+        g = lambda d, h, a, x, y: {'dateEvent': f'2026-06-{d:02d}', 'strHomeTeam': h, 'strAwayTeam': a, 'intHomeScore': x, 'intAwayScore': y}
+        games = [g(1, 'A', 'C', 9, 0), g(3, 'A', 'B', 1, 2), g(5, 'A', 'B', 3, 2), g(7, 'B', 'A', 1, 2), g(9, 'B', 'A', 0, 2), g(11, 'A', 'B', 4, 0)]
+        self.assertEqual(tribute.series_champion(games), (games[-1], 'Home'))
+        self.assertIsNone(tribute.series_champion(games[:-1]))
+        self.assertIsNone(tribute.series_champion([]))
+
     def test_reigning_champion_only_in_knockout_rounds(self):
         with tempfile.TemporaryDirectory() as d:
             w = tribute.Winners(d, key='k')

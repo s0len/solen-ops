@@ -87,6 +87,25 @@ def champion(events):
     return None
 
 
+def series_champion(events):
+    """(last game, side) when one team won four of the closing games between the same two teams. Round numbers are unreliable here."""
+    games = sorted((e for e in events if e.get('dateEvent')), key=lambda e: (e['dateEvent'], e.get('strTime') or ''))
+    if not games:
+        return None
+    pair, wins = {games[-1]['strHomeTeam'], games[-1]['strAwayTeam']}, collections.Counter()
+    for e in reversed(games):
+        if {e['strHomeTeam'], e['strAwayTeam']} != pair:
+            break
+        x, y = e.get('intHomeScore'), e.get('intAwayScore')
+        if x in (None, '') or y in (None, ''):
+            return None
+        wins[e['strHomeTeam'] if int(x) > int(y) else e['strAwayTeam']] += 1
+    team, n = wins.most_common(1)[0]
+    if n != 4:
+        return None
+    return games[-1], 'Home' if games[-1]['strHomeTeam'] == team else 'Away'
+
+
 class Winners:
     GAP = 2.1
 
@@ -116,7 +135,7 @@ class Winners:
     def find(self, slug, season, seasons, cfg):
         """('ok', tribute), ('pending', None) while the last edition is undecided, ('none', None) for a new event.
         Never looks at the show's own year."""
-        if cfg.get('winner') == 'champion':
+        if cfg.get('winner') in ('champion', 'series_champion'):
             return self.reigning(slug, season, cfg)
         today = dt.date.today().isoformat()
         for year in previous_seasons(slug):
@@ -144,15 +163,21 @@ class Winners:
         if not year:
             return 'none', None
         events = self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
+        if cfg['winner'] == 'series_champion':
+            got = series_champion(events)
+            return ('ok', self.club(*got, year)) if got else ('pending', None)
         final = next((e for e in events if str(e.get('intRound')) == '200'), None)
         full = (self.get(f"lookupevent.php?id={final['idEvent']}").get('events') or []) if final else []
         got = champion(full) if final and final.get('dateEvent', '9') < dt.date.today().isoformat() else None
         if not got:
             return 'pending', None
-        e, side = got
-        return 'ok', {'event': e['strEvent'], 'year': int(e['dateEvent'][:4]), 'season': year, 'date': e['dateEvent'], 'winner': e[f'str{side}Team'],
-                      'team': e[f'str{side}Team'], 'country': None, 'number': None, 'detail': None,
-                      'images': dict.fromkeys(('cutout', 'render', 'thumb', 'fanart'))}
+        return 'ok', self.club(*got, year)
+
+    @staticmethod
+    def club(e, side, year):
+        return {'event': e['strEvent'], 'year': int(e['dateEvent'][:4]), 'season': year, 'date': e['dateEvent'], 'winner': e[f'str{side}Team'],
+                'team': e[f'str{side}Team'], 'country': None, 'number': None, 'detail': None,
+                'images': dict.fromkeys(('cutout', 'render', 'thumb', 'fanart'))}
 
     def describe(self, win, event, year):
         p = (self.get(f"lookupplayer.php?id={win['idPlayer']}").get('players') or [{}])[0]
