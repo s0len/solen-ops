@@ -1,0 +1,179 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ENGINE = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ENGINE), str(ENGINE / 'sport')]
+os.environ.setdefault('TVSPORTSDB_URL', 'http://localhost')
+
+import tribute  # noqa: E402
+import tvsdb  # noqa: E402
+from sport import worker  # noqa: E402
+
+OWN = 'https://' + worker.OWN_ART + '/season/1/poster/a.jpg'
+
+
+def ev(name, venue, date='2026-03-01', n='1'):
+    return {'strEvent': name, 'strVenue': venue, 'dateEvent': date, 'idEvent': n}
+
+
+class Tribute(unittest.TestCase):
+    def test_match_prefers_name_then_venue(self):
+        g = tribute.group_events([ev('Spanish Grand Prix', 'Circuit de Barcelona-Catalunya'), ev('Spanish Grand Prix Qualifying', 'x'),
+                                  ev('Dutch Grand Prix', 'Circuit Zandvoort')])
+        self.assertEqual(len(g), 2)
+        self.assertEqual(tribute.match('Spanish Grand Prix', 'Madring', g), g[0])
+        self.assertEqual(tribute.match('Barcelona-Catalunya Grand Prix', 'Circuit de Barcelona-Catalunya', g), g[0])
+        self.assertIsNone(tribute.match('Turkish Grand Prix', 'Istanbul Park', g))
+
+    def test_sponsor_words_and_accents(self):
+        g = tribute.group_events([ev('Motul Czech Round Race 1', 'Autodrom Most'), ev('São Paulo E Prix', '')])
+        self.assertEqual(tribute.match('Czech Round', None, g), g[0])
+        self.assertEqual(tribute.match('Sao Paulo ePrix', None, g), g[1])
+
+    def test_winner_modes(self):
+        r = lambda p, pos='1': {'idPlayer': p, 'intPosition': pos}
+        self.assertEqual(tribute.pick_winner([[r('a')], [r('b')], [r('a')]], 'most_wins')['idPlayer'], 'a')
+        self.assertEqual(tribute.pick_winner([[r('a')], [r('b')]], 'most_wins')['idPlayer'], 'b')
+        self.assertIsNone(tribute.pick_winner([[r('a'), r('b')]], None))
+
+    def test_never_the_shows_own_year(self):
+        self.assertEqual(tribute.previous_seasons('formula-1-2027', 2), ['2026', '2025'])
+        self.assertEqual(tribute.previous_seasons('formula-e-2026-2027', 1), ['2025-2026'])
+
+    def test_undecided_edition_waits(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = tribute.Winners(d, key='k')
+            w.get = lambda p: {'events': [ev('Dutch Grand Prix', 'Circuit Zandvoort', '2999-01-01')]}
+            season = {'id': 1, 'number': 1, 'title': 'Dutch Grand Prix'}
+            self.assertEqual(w.find('formula-1-2027', season, [season], {'league': 1}), ('pending', None))
+
+
+class Art(unittest.TestCase):
+    def test_only_gaps_placeholders_and_thesportsdb(self):
+        digest = lambda u: 'ph' if u == OWN else 'art'
+        ok = lambda u, ours=None: worker.replaceable(u, ours, {'ph'}, digest)
+        self.assertTrue(ok(None))
+        self.assertTrue(ok('https://r2.thesportsdb.com/x.jpg'))
+        self.assertTrue(ok(OWN))
+        self.assertFalse(ok(OWN + '2'))
+        self.assertTrue(ok(OWN + '2', OWN + '2'))
+        self.assertFalse(ok('https://notthesportsdb.com/x.jpg'))
+        self.assertFalse(ok('https://example.org/x.jpg'))
+
+    def test_season_upload_keeps_the_owners_lock_only(self):
+        for locked, unlocks in (([], 1), (['url_poster'], 0)):
+            db, calls = tvsdb.TVSportsDB('http://x', 'a', 'b'), []
+
+            def call(method, path, body=None, headers=None, auth=False, tries=3):
+                calls.append((method, path, body))
+                return {'url': 'u', 'locked_fields': locked}
+            db.call = call
+            self.assertEqual(db.set_image('season', 7, 'formula-1-2027', 3, None, b'x', 'f.jpg', 12), 'u')
+            self.assertIn(('PUT', '/shows/formula-1-2027/seasons/3', {'url_poster': 'u', 'version': 12}), calls)
+            self.assertEqual(sum(p.endswith('/unlock-fields') for _, p, _ in calls), unlocks)
+
+    def test_episode_upload_stays_locked(self):
+        db, calls = tvsdb.TVSportsDB('http://x', 'a', 'b'), []
+        db.call = lambda m, p, *a, **k: calls.append(p) or {'url': 'u'}
+        db.set_image('episode', 7, 's-2026', 3, 4, b'x', 'f.jpg', 1)
+        self.assertFalse(any('unlock' in p for p in calls))
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        (t / 'lib/Formula 1 2026/01 Australian Grand Prix').mkdir(parents=True)
+        self.file = t / 'lib/Formula 1 2026/01 Australian Grand Prix/Formula 1 2026 - S01E02 - Race.mkv'
+        self.file.write_bytes(b'x')
+        os.utime(self.file, (1, 1))
+        r = t / 'home/recipes/formula-1'
+        r.mkdir(parents=True)
+        (r / 'sport.json').write_text(json.dumps({'family': 'formula-1', 'match': [r'formula-1-20\d\d'], 'tribute': {'league': 4370}}))
+        (r / 'style.json').write_text('{}')
+        (r / 'PUBLISHED').write_text('')
+        (t / 'exchange/decisions').mkdir(parents=True)
+        for k, v in {'HOME': t / 'home', 'LIBRARY': t / 'lib', 'EXCHANGE': t / 'exchange', 'STATE': t / 'state/state.json', 'WORK': t / 'work',
+                     'SHADOW': t / 'shadow', 'LIVE': set()}.items():
+            p = mock.patch.object(worker, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+        self.season = {'id': 291, 'number': 1, 'title': 'Australian Grand Prix', 'url_poster': None, 'version': 1}
+        self.ep = {'id': 9, 'number': 2, 'title': 'Race', 'url_poster': None, 'version': 1}
+        db = mock.Mock()
+        db.shows.return_value = [{'title': 'Formula 1 2026', 'slug': 'formula-1-2026'}]
+        db.show.return_value = {'slug': 'formula-1-2026', 'title': 'Formula 1 2026', 'seasons': [self.season]}
+        db.episodes.return_value = [self.ep]
+        self.db = db
+        self.trib = ('ok', {'winner': 'W', 'team': 'T', 'season': '2025'})
+        for target, value in (('TVSportsDB', lambda: db),):
+            p = mock.patch.object(worker, target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(worker.tribute.Winners, 'find', lambda s, *a: self.trib)
+        p.start()
+        self.addCleanup(p.stop)
+
+        def render(cmd, **kw):
+            spec = json.loads(Path(cmd[2]).read_text())
+            out = Path(spec['out'])
+            out.mkdir(parents=True)
+            (out / 'cand_1.jpg').write_bytes(b'jpg')
+            Path(cmd[2]).with_suffix('.result.json').write_text(json.dumps({'candidates': [{'file': 'cand_1.jpg'}], 'missing': [], 'total': 1}))
+            return subprocess.CompletedProcess(cmd, 0, '', '')
+        p = mock.patch.object(worker.subprocess, 'run', render)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def decide(self, job, **d):
+        (worker.EXCHANGE / 'decisions' / f'{job}.json').write_text(json.dumps({'job': job, 'why': 'x', **d}))
+        worker.decisions()
+        return worker.load_state()['items']
+
+    def test_new_file_gives_card_and_poster_in_shadow(self):
+        worker.Cycle().run()
+        self.assertEqual({p.name for p in (worker.EXCHANGE / 'pending').iterdir()}, {'formula-1-2026__S01E02', 'formula-1-2026__S01E00'})
+        items = self.decide('formula-1-2026__S01E02', action='pick', pick=1)
+        self.assertEqual(items['episode:9']['status'], 'shadow')
+        self.assertTrue(Path(items['episode:9']['file']).exists())
+        self.db.set_image.assert_not_called()
+
+    def test_renumbered_file_never_gets_another_sessions_card(self):
+        self.ep['title'] = 'Qualifying'
+        worker.Cycle().run()
+        self.assertFalse((worker.EXCHANGE / 'pending/formula-1-2026__S01E02').exists())
+
+    def test_live_keeps_art_added_while_waiting(self):
+        worker.Cycle().run()
+        self.ep['url_poster'] = 'https://example.org/mine.jpg'
+        with mock.patch.object(worker, 'LIVE', {'formula-1'}):
+            items = self.decide('formula-1-2026__S01E02', action='pick', pick=1)
+        self.assertEqual(items['episode:9']['status'], 'existing')
+        self.db.set_image.assert_not_called()
+
+    def test_retries_then_held(self):
+        for _ in range(worker.MAX_RETRIES + 1):
+            worker.Cycle().run()
+            items = self.decide('formula-1-2026__S01E02', action='retry')
+        self.assertEqual(items['episode:9']['status'], 'held')
+
+    def test_renumbered_season_gets_a_new_poster(self):
+        worker.Cycle().run()
+        self.decide('formula-1-2026__S01E00', action='pick', pick=1)
+        s = worker.load_state()
+        s['poster_sweep'] = 0
+        worker.write_json(worker.STATE, s)
+        self.season['title'] = 'Chinese Grand Prix'
+        worker.Cycle().run()
+        self.assertTrue((worker.EXCHANGE / 'pending/formula-1-2026__S01E00').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -14,6 +14,7 @@ RUN /opt/cards/.venv/bin/python -c "import easyocr; easyocr.Reader(['sv', 'en'],
     && chmod -R a+rX /opt/cards/easyocr
 
 COPY engine/*.py /opt/cards/engine/
+COPY engine/sport/*.py /opt/cards/engine/sport/
 
 # Hooks written on the workstation find the engine and fonts under ~/.local/share/cl2k-poster-tools/cards.
 RUN set -eu; \

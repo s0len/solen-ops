@@ -78,3 +78,31 @@ Hooks must work for an episode they have never seen: `ep` has only `s`, `e`, `co
 `recipe.py`, `bug.py`, `titles.py` are shared with the cluster. Hooks import `render` and `cardlib`, so keep
 their functions' names and arguments. Commit and push; CI builds the image and the tag in
 `app/helmrelease.yaml` is bumped. Workstation-only tools (`deliver_cards.py`, `replace_cards.py`, …) stay in `$T`.
+
+## Sport recipes
+
+`media/sport-agent` reads `_maker/sport-engine/`: `kit/` (shared `sportkit.py` and `assets/`), `recipes/<family>/` and
+`placeholders.json` (md5 of images that may be replaced). Publish with:
+
+```sh
+python3 kubernetes/apps/media/card-agent/engine/sport/publish.py kit KIT_DIR
+python3 kubernetes/apps/media/card-agent/engine/sport/publish.py recipe FAMILY_DIR
+```
+
+One recipe covers a family in every year. It holds `sport.json`, `style.json` (`plugin`, `poster_plugin`), the two hooks
+and their assets. Every job renders in a fresh process.
+
+- Card: `render(img, ep, style, show, show_dir)` returns 1920x1080. `ep` also has `date`, `summary` and `season`.
+- Poster: `render_poster(stills, season, style, show, show_dir)` returns 1000x1500. `season` also has `episodes` and
+  `tribute`: null or `year, winner, team, country, number, detail, images` (`number` is always null today). `stills` may be empty.
+- Optional `missing(item, show, show_dir)` returns the assets the hook lacks, listed for a person.
+
+`sport.json`:
+
+| Field | Meaning |
+| --- | --- |
+| `match` | full-match regexes on the tvsportsdb show slug |
+| `tribute` | `{"league": TheSportsDB id, "winner": "race" or "most_wins"}`; leave out when posters honour nobody |
+| `frames`, `poster_frames` | `{"n", "lo", "hi"}`: where stills are taken; keep `hi` away from the finish |
+| `sessions` | `[{"match": regex on the episode title, "lo", "hi", "source", "stills", "candidates"}]`, first hit wins. `source` is a regex: stills come from an earlier session that matches it. `"stills": false` renders without a still |
+| `candidates`, `channel_logo`, `notes` | as in `agent.json`; `channel_logo` is `off` by default |

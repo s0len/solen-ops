@@ -33,7 +33,29 @@ def waiting():
     return out
 
 
+def describe_sport(m):
+    d = PENDING / m['job']
+    what = 'season poster (1000x1500)' if m['kind'] == 'poster' else 'episode card (1920x1080)'
+    lines = [f"JOB {m['job']}", f"  {what}   show: {m['show']}   event: {m.get('season')}   {m['code']}   title: {json.dumps(m['title'], ensure_ascii=False)}"]
+    if m['kind'] == 'poster':
+        lines.append(f"  tribute to the winner of the last edition: {m.get('tribute') or 'none known, so the poster names no winner'}")
+    if m.get('offset'):
+        lines.append(f"  note: retry round, earlier pictures were rejected: {m.get('retry_note', '')}")
+    if m.get('missing'):
+        lines.append(f"  known gaps, a plain fallback is right: {', '.join(m['missing'])}")
+    if m.get('notes'):
+        lines.append(f"  recipe notes: {m['notes']}")
+    lines += [f"  earlier picture in this look: {d / r['file']}   ({r['code']})" for r in m.get('references') or []]
+    lines.append('  candidates:')
+    for i, c in enumerate(m['candidates'], 1):
+        extra = f"   (still at {c['t'] / 60:.1f} min)" if c.get('t') else ''
+        lines.append(f"    {i}: {d / c['file']}{extra}")
+    return '\n'.join(lines)
+
+
 def describe(m):
+    if m.get('kind'):
+        return describe_sport(m)
     d = PENDING / m['job']
     title = json.dumps(m['title'], ensure_ascii=False)
     if m.get('generic'):
