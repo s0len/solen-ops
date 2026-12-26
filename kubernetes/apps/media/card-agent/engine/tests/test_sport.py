@@ -248,7 +248,7 @@ class Flow(unittest.TestCase):
             for v in st['plex_sent'].values():
                 v['at'] -= seconds
             worker.write_json(worker.STATE, st)
-        with mock.patch.object(worker.Plex, 'picture', lambda s, slug, code: shows[code]), \
+        with mock.patch.object(worker.Plex, 'picture', lambda s, slug, code, season: shows[code]), \
                 mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
             worker.refresh_plex()
             r.assert_called_once_with('formula-1-2026', 1)
@@ -265,6 +265,14 @@ class Flow(unittest.TestCase):
             later(301)
             worker.refresh_plex()
         self.assertEqual((r.call_count, set(plex().values()), worker.load_state()['plex_sent']), (2, {'shown'}, {}))
+
+    def test_a_season_poster_is_looked_up_on_the_season(self):
+        plex = worker.Plex()
+        plex.lists = {3: {'tvsportsdb-season-x-2026-4': {'thumb': '/s'}}, 4: {'tvsportsdb-episode-x-2026-4-0': {'thumb': '/e'}}}
+        plex.req = lambda method, path: path.encode()
+        md5 = lambda t: worker.hashlib.md5(t).hexdigest()
+        self.assertEqual(plex.picture('x-2026', 'S04E00', True), md5(b'/s'))
+        self.assertEqual(plex.picture('x-2026', 'S04E00'), md5(b'/e'))
 
     def test_posters_can_be_off(self):
         cfg = worker.HOME / 'recipes/formula-1/sport.json'

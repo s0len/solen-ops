@@ -144,10 +144,10 @@ class Plex:
             self.lists[kind] = {(v.get('guid') or '').rsplit('/', 1)[-1]: v for v in found}
         return self.lists[kind]
 
-    def picture(self, slug, code):
+    def picture(self, slug, code, season=False):
         """md5 of the picture Plex shows. Plex keeps the uploaded bytes as they are."""
-        s, _, e = code[1:].partition('E')
-        row = self.rows(4).get(f'tvsportsdb-episode-{slug}-{int(s)}-{int(e)}') if e else self.rows(3).get(f'tvsportsdb-season-{slug}-{int(s)}')
+        s, e = (int(x) for x in code[1:].split('E'))
+        row = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}') if season else self.rows(4).get(f'tvsportsdb-episode-{slug}-{s}-{e}')
         if row is None or not row.get('thumb'):
             return None
         return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
@@ -544,9 +544,9 @@ def refresh_plex():
     """Plex ignores a second refresh of a season that comes too soon, so each picture is compared until it is the uploaded one."""
     state, seasons = load_state(), {}
     sent = state.setdefault('plex_sent', {})
-    for v in state['items'].values():
+    for k, v in state['items'].items():
         if v.get('status') == 'delivered' and v.get('plex') != 'shown':
-            seasons.setdefault((v['slug'], int(v['code'][1:].split('E')[0])), []).append(v)
+            seasons.setdefault((v['slug'], int(v['code'][1:].split('E')[0])), []).append((k, v))
     plex, changed = Plex(), False
     for (slug, s), items in seasons.items():
         last = sent.get(f'{slug}/{s}', {'at': 0, 'tries': 0})
@@ -554,12 +554,12 @@ def refresh_plex():
             continue
         changed = True
         try:
-            for v in items:
+            for k, v in items:
                 if not v.get('md5'):
                     v['md5'] = hashlib.md5(Path(v['file']).read_bytes()).hexdigest()
-                if plex.picture(slug, v['code']) == v['md5']:
+                if plex.picture(slug, v['code'], k.startswith('season:')) == v['md5']:
                     v['plex'] = 'shown'
-            left = [v for v in items if v['plex'] != 'shown']
+            left = [v for _, v in items if v['plex'] != 'shown']
             if not left:
                 sent.pop(f'{slug}/{s}', None)
                 continue
