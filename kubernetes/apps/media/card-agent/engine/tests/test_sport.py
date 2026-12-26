@@ -224,6 +224,12 @@ class Flow(unittest.TestCase):
             stills = [a[0][5]['still_file'] for a in sub.call_args_list if a[0][3] == 'poster']
             self.assertEqual(stills, [want] if want else [])
 
+    def test_posters_can_be_off(self):
+        cfg = worker.HOME / 'recipes/formula-1/sport.json'
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'posters': False}))
+        worker.Cycle().run()
+        self.assertEqual({p.name for p in (worker.EXCHANGE / 'pending').iterdir()}, {'formula-1-2026__S01E02'})
+
     def test_retries_then_held(self):
         for _ in range(worker.MAX_RETRIES + 1):
             worker.Cycle().run()

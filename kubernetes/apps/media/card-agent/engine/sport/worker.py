@@ -279,7 +279,7 @@ class Cycle:
         for row in sorted(self.by_title.values(), key=lambda s: s['slug']):
             recipe = recipe_for(self.recipes, row['slug'])
             m = re.search(r'(20\d\d)(?:-20\d\d)?$', row['slug'])
-            if not recipe or not (row['title'] in shows_on_disk or (m and int(m[1]) >= dt.date.today().year)):
+            if not recipe or recipe['cfg'].get('posters') is False or not (row['title'] in shows_on_disk or (m and int(m[1]) >= dt.date.today().year)):
                 continue
             show = self.show(row['slug'])
             for season in sorted(show['seasons'], key=lambda s: s['number']):
