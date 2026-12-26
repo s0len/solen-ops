@@ -224,6 +224,8 @@ class Cycle:
             if not recipe:
                 self.no_recipe.add(f['show'])
                 continue
+            if f"{row['slug']} {item_code(f['s'], f['e'])}" in recipe['cfg'].get('skip', []):
+                continue
             f.update(slug=row['slug'], recipe=recipe)
             key = paths.get(f['path'])
             if time.time() - f['mtime'] >= SETTLE and (not key or self.todo(key, recipe)):

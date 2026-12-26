@@ -195,6 +195,13 @@ class Flow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_a_skipped_file_gets_no_card(self):
+        p = worker.HOME / 'recipes/formula-1/sport.json'
+        p.write_text(json.dumps({**json.loads(p.read_text()), 'skip': ['formula-1-2026 S01E02']}))
+        c = worker.Cycle()
+        c.run()
+        self.assertFalse([k for k in c.items if k.startswith(('episode:', 'file:'))])
+
     def decide(self, job, **d):
         (worker.EXCHANGE / 'decisions' / f'{job}.json').write_text(json.dumps({'job': job, 'why': 'x', **d}))
         worker.decisions()

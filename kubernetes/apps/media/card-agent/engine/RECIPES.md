@@ -102,6 +102,7 @@ and their assets. Every job renders in a fresh process.
 | Field | Meaning |
 | --- | --- |
 | `match` | full-match regexes on the tvsportsdb show slug |
+| `skip` | files that never get a card, such as a wrong recording: `["indycar-series-2026 S16E02"]` |
 | `tribute` | `{"league": TheSportsDB id, "winner": "race"}`: the winner of the round before, `year` is then "ROUND 07" (round 1: "2025 FINALE"). Or `{"league", "winner": "champion", "rounds": regex}`: the club that won last season's final, only on rounds whose title matches. `series_champion` is the same for a best-of-seven final (NHL, NBA). Leave out when posters honour nobody |
 | `frames`, `poster_frames` | `{"n", "lo", "hi"}`: where stills are taken; keep `hi` away from the finish |
 | `posters` | `false` makes only cards for the family |
