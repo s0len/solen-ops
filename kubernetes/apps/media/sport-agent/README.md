@@ -12,11 +12,9 @@ pod, PVC, Hermes login, memory and review prompt.
 
 - **No spoilers.** No score, standings, podium, trophy or celebration on a card. Shows after a race take stills from an
   earlier session of the same weekend.
-- **Season posters honour the winner of the last edition.** As soon as this year's event is decided, next year's poster
-  is made. A new event gets a poster without a winner when its first file lands.
-  It is uploaded 7 days after the event (`SPORT_POSTER_DELAY_DAYS`), so the public site gives nothing away.
-- **Knockout rounds** (Champions League, NFL) honour the reigning champion and never show who got through. League rounds
-  and UFC cards show the matchups.
+- **Posters follow CL2K**, like the series, without the white frame. The show poster shows last season's champion. A round
+  poster shows the winner of the previous round in the same season; round 1 takes the last round of the season before.
+  The first batches are made by hand, so every recipe has `"posters": false` for now.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
