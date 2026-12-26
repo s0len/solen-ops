@@ -144,17 +144,20 @@ class Plex:
             self.lists[kind] = {(v.get('guid') or '').rsplit('/', 1)[-1]: v for v in found}
         return self.lists[kind]
 
-    def picture(self, slug, code, season=False):
+    def picture(self, slug, code, kind='episode'):
         """md5 of the picture Plex shows. Plex keeps the uploaded bytes as they are."""
-        s, e = (int(x) for x in code[1:].split('E'))
-        row = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}') if season else self.rows(4).get(f'tvsportsdb-episode-{slug}-{s}-{e}')
+        if kind == 'show':
+            row = self.rows(2).get(f'tvsportsdb-show-{slug}')
+        else:
+            s, e = (int(x) for x in code[1:].split('E'))
+            row = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}') if kind == 'season' else self.rows(4).get(f'tvsportsdb-episode-{slug}-{s}-{e}')
         if row is None or not row.get('thumb'):
             return None
         return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
 
     def refresh(self, slug, s):
-        """Plex fetches new art for an episode only when its season is refreshed with force."""
-        hit = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}')
+        """Plex fetches new art for an episode only when its season is refreshed with force. s None: the show itself."""
+        hit = self.rows(2).get(f'tvsportsdb-show-{slug}') if s is None else self.rows(3).get(f'tvsportsdb-season-{slug}-{s}')
         if hit is None:
             return False
         self.req('PUT', f"/library/metadata/{hit.get('ratingKey')}/refresh?force=1")
@@ -421,6 +424,9 @@ def shadow_path(meta):
 
 def upload(db, meta, src):
     """The live row is read again right before the write: art someone added while the job waited stays."""
+    if meta['kind'] == 'show':
+        row = db.show(meta['slug'])
+        return row, lambda: db.set_image('show', row['id'], meta['slug'], None, None, Path(src).read_bytes(), meta['job'] + '.jpg', row['version'])
     s, e = int(meta['code'][1:].split('E')[0]), int(meta['code'].split('E')[1])
     if meta['kind'] == 'card':
         row = next((x for x in db.episodes(meta['slug'], s) if x['id'] == meta['episode_id']), None)
@@ -531,21 +537,27 @@ def promote():
 
 
 def approved():
-    """Posters made by hand that the owner said yes to: HOME/approved/<show slug>/<round>.jpg. Uploaded also when the family is not live."""
+    """Posters made by hand that the owner said yes to: HOME/approved/<show slug>/<round>.jpg, or show.jpg
+    for the show itself. Uploaded also when the family is not live."""
     root = HOME / 'approved'
-    files = sorted(f for f in root.glob('*/*.jpg') if f.stem.isdigit() and time.time() - f.stat().st_mtime > 10) if root.is_dir() else []
+    files = sorted(f for f in root.glob('*/*.jpg') if (f.stem.isdigit() or f.stem == 'show') and time.time() - f.stat().st_mtime > 10) if root.is_dir() else []
     if not files:
         return
     state, db, shows, recipes = load_state(), TVSportsDB(), {}, load_recipes()
     for f in files:
-        slug, n = f.parent.name, int(f.stem)
+        slug, n = f.parent.name, None if f.stem == 'show' else int(f.stem)
         try:
             show = shows.get(slug) or shows.setdefault(slug, db.show(slug))
-            row = next(x for x in show['seasons'] if x['number'] == n)
             recipe = recipe_for(recipes, slug)
-            base = {'show': show['title'], 'slug': slug, 'family': recipe['family'] if recipe else slug, 'code': item_code(n, 0), 'title': row['title']}
-            key = f"season:{row['id']}"
-            new = deliver(state, {**base, 'kind': 'poster', 'key': key, 'season_id': row['id'], 'job': f'{slug}__S{n:02d}-approved'}, f, approved=True)
+            base = {'show': show['title'], 'slug': slug, 'family': recipe['family'] if recipe else slug}
+            if n is None:
+                key, base = f"show:{show['id']}", {**base, 'code': 'SHOW', 'title': show['title']}
+                meta = {**base, 'kind': 'show', 'key': key, 'job': f'{slug}__show-approved'}
+            else:
+                row = next(x for x in show['seasons'] if x['number'] == n)
+                key, base = f"season:{row['id']}", {**base, 'code': item_code(n, 0), 'title': row['title']}
+                meta = {**base, 'kind': 'poster', 'key': key, 'season_id': row['id'], 'job': f'{slug}__S{n:02d}-approved'}
+            new = deliver(state, meta, f, approved=True)
         except Exception as ex:
             log('approved poster failed', slug, n, type(ex).__name__, ex)
             METRICS['cycle_errors'] += 1
@@ -565,7 +577,7 @@ def refresh_plex():
     sent = state.setdefault('plex_sent', {})
     for k, v in state['items'].items():
         if v.get('status') == 'delivered' and v.get('plex') != 'shown':
-            seasons.setdefault((v['slug'], int(v['code'][1:].split('E')[0])), []).append((k, v))
+            seasons.setdefault((v['slug'], None if k.startswith('show:') else int(v['code'][1:].split('E')[0])), []).append((k, v))
     plex, changed = Plex(), False
     for (slug, s), items in seasons.items():
         last = sent.get(f'{slug}/{s}', {'at': 0, 'tries': 0})
@@ -576,7 +588,7 @@ def refresh_plex():
             for k, v in items:
                 if not v.get('md5'):
                     v['md5'] = hashlib.md5(Path(v['file']).read_bytes()).hexdigest()
-                if plex.picture(slug, v['code'], k.startswith('season:')) == v['md5']:
+                if plex.picture(slug, v['code'], k.split(':')[0]) == v['md5']:
                     v['plex'] = 'shown'
             left = [v for _, v in items if v['plex'] != 'shown']
             if not left:

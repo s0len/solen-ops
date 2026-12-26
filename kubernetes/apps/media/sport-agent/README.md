@@ -15,7 +15,7 @@ pod, PVC, Hermes login, memory and review prompt.
 - **Posters follow the picked concept**, like the cards. In the racing series a round honours the winner of the round
   before ("ROUND 07 WINNER"), round 1 the last race of the season before. The last race of a weekend counts, and a
   cancelled round is skipped. Knockout rounds in football, NFL, NHL and NBA honour the reigning champion.
-- **Posters made by hand** go in `sport-engine/approved/<show slug>/<round>.jpg` (`approved/motogp-2026/06.jpg`). The
+- **Posters made by hand** go in `sport-engine/approved/<show slug>/<round>.jpg` (`approved/motogp-2026/06.jpg`), or `show.jpg` for the show itself. The
   worker uploads them and moves them to `approved/uploaded`, or to `approved/kept-existing` when the place already has
   other art.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other

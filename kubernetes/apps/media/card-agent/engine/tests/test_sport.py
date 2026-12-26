@@ -274,7 +274,7 @@ class Flow(unittest.TestCase):
             for v in st['plex_sent'].values():
                 v['at'] -= seconds
             worker.write_json(worker.STATE, st)
-        with mock.patch.object(worker.Plex, 'picture', lambda s, slug, code, season: shows[code]), \
+        with mock.patch.object(worker.Plex, 'picture', lambda s, slug, code, kind: shows[code]), \
                 mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
             worker.refresh_plex()
             r.assert_called_once_with('formula-1-2026', 1)
@@ -294,11 +294,12 @@ class Flow(unittest.TestCase):
 
     def test_a_season_poster_is_looked_up_on_the_season(self):
         plex = worker.Plex()
-        plex.lists = {3: {'tvsportsdb-season-x-2026-4': {'thumb': '/s'}}, 4: {'tvsportsdb-episode-x-2026-4-0': {'thumb': '/e'}}}
+        plex.lists = {2: {'tvsportsdb-show-x-2026': {'thumb': '/show'}}, 3: {'tvsportsdb-season-x-2026-4': {'thumb': '/s'}}, 4: {'tvsportsdb-episode-x-2026-4-0': {'thumb': '/e'}}}
         plex.req = lambda method, path: path.encode()
         md5 = lambda t: worker.hashlib.md5(t).hexdigest()
-        self.assertEqual(plex.picture('x-2026', 'S04E00', True), md5(b'/s'))
+        self.assertEqual(plex.picture('x-2026', 'S04E00', 'season'), md5(b'/s'))
         self.assertEqual(plex.picture('x-2026', 'S04E00'), md5(b'/e'))
+        self.assertEqual(plex.picture('x-2026', 'SHOW', 'show'), md5(b'/show'))
 
     def approve(self):
         f = worker.HOME / 'approved/formula-1-2026/01.jpg'
@@ -318,6 +319,18 @@ class Flow(unittest.TestCase):
         self.assertTrue((worker.HOME / 'approved/uploaded/formula-1-2026/01.jpg').exists())
         worker.approved()
         self.assertEqual(self.db.set_image.call_count, 1)
+
+    def test_an_approved_show_poster(self):
+        self.db.show.return_value.update(id=73, url_poster=None, version=4)
+        f = self.approve()
+        os.rename(f, f.with_name('show.jpg'))
+        worker.approved()
+        a = self.db.set_image.call_args[0]
+        self.assertEqual((a[0], a[1], a[3], a[-1]), ('show', 73, None, 4))
+        with mock.patch.object(worker.Plex, 'picture', return_value='old'), mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
+            worker.refresh_plex()
+        r.assert_called_once_with('formula-1-2026', None)
+        self.assertEqual(worker.load_state()['items']['show:73']['plex'], 'refreshed')
 
     def test_an_approved_poster_never_replaces_other_art(self):
         self.approve()
