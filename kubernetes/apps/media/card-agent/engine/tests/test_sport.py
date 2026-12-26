@@ -274,6 +274,39 @@ class Flow(unittest.TestCase):
         self.assertEqual(plex.picture('x-2026', 'S04E00', True), md5(b'/s'))
         self.assertEqual(plex.picture('x-2026', 'S04E00'), md5(b'/e'))
 
+    def approve(self):
+        f = worker.HOME / 'approved/formula-1-2026/01.jpg'
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b'poster')
+        os.utime(f, (1, 1))
+        self.db.set_image.return_value = 'https://x/new.jpg'
+        return f
+
+    def test_an_approved_poster_is_uploaded_though_the_family_is_not_live(self):
+        f = self.approve()
+        worker.approved()
+        self.assertEqual(self.db.set_image.call_args[0][0], 'season')
+        item = worker.load_state()['items']['season:291']
+        self.assertEqual((item['status'], item['url'], item['plex']), ('delivered', 'https://x/new.jpg', 'todo'))
+        self.assertFalse(f.exists())
+        self.assertTrue((worker.HOME / 'approved/uploaded/formula-1-2026/01.jpg').exists())
+        worker.approved()
+        self.assertEqual(self.db.set_image.call_count, 1)
+
+    def test_an_approved_poster_never_replaces_other_art(self):
+        self.approve()
+        self.season['url_poster'] = 'https://elsewhere.example/a.jpg'
+        worker.approved()
+        self.db.set_image.assert_not_called()
+        self.assertTrue((worker.HOME / 'approved/kept-existing/formula-1-2026/01.jpg').exists())
+
+    def test_an_approved_poster_stays_when_the_upload_fails(self):
+        f = self.approve()
+        self.db.set_image.side_effect = RuntimeError('429')
+        worker.approved()
+        self.assertTrue(f.exists())
+        self.assertNotIn('season:291', worker.load_state()['items'])
+
     def test_posters_can_be_off(self):
         cfg = worker.HOME / 'recipes/formula-1/sport.json'
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'posters': False}))

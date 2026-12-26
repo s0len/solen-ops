@@ -14,7 +14,9 @@ pod, PVC, Hermes login, memory and review prompt.
   earlier session of the same weekend.
 - **Posters follow CL2K**, like the series, without the white frame. The show poster shows last season's champion. A round
   poster shows the winner of the previous round in the same season; round 1 takes the last round of the season before.
-  The first batches are made by hand, so every recipe has `"posters": false` for now.
+  The first batches are made by hand, so every recipe has `"posters": false` for now. After the owner's yes, put a poster
+  in `sport-engine/approved/<show slug>/<round>.jpg` (`approved/motogp-2026/06.jpg`). The worker uploads it and moves it
+  to `approved/uploaded`, or to `approved/kept-existing` when the place already has other art.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).

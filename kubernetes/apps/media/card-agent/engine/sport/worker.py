@@ -448,8 +448,8 @@ def too_early(meta):
     return (meta.get('not_before') or '') > dt.date.today().isoformat()
 
 
-def deliver(state, meta, src):
-    if not is_live(meta['family']) or too_early(meta):
+def deliver(state, meta, src, approved=False):
+    if not approved and (not is_live(meta['family']) or too_early(meta)):
         dst = shadow_path(meta)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
@@ -538,6 +538,35 @@ def promote():
         write_json(STATE, state)
         if n >= 20:
             break
+
+
+def approved():
+    """Posters made by hand that the owner said yes to: HOME/approved/<show slug>/<round>.jpg. Uploaded also when the family is not live."""
+    root = HOME / 'approved'
+    files = sorted(f for f in root.glob('*/*.jpg') if f.stem.isdigit() and time.time() - f.stat().st_mtime > 10) if root.is_dir() else []
+    if not files:
+        return
+    state, db, shows, recipes = load_state(), TVSportsDB(), {}, load_recipes()
+    for f in files:
+        slug, n = f.parent.name, int(f.stem)
+        try:
+            show = shows.get(slug) or shows.setdefault(slug, db.show(slug))
+            row = next(x for x in show['seasons'] if x['number'] == n)
+            recipe = recipe_for(recipes, slug)
+            base = {'show': show['title'], 'slug': slug, 'family': recipe['family'] if recipe else slug, 'code': item_code(n, 0), 'title': row['title']}
+            key = f"season:{row['id']}"
+            new = deliver(state, {**base, 'kind': 'poster', 'key': key, 'season_id': row['id'], 'job': f'{slug}__S{n:02d}-approved'}, f, approved=True)
+        except Exception as ex:
+            log('approved poster failed', slug, n, type(ex).__name__, ex)
+            METRICS['cycle_errors'] += 1
+            if getattr(ex, 'status', None) == 429:
+                break
+            continue
+        state['items'][key] = {**base, **new, 'tributed': True, 'why': 'made by hand, approved by the owner', 'since': iso()}
+        write_json(STATE, state)
+        dst = root / ('uploaded' if new['status'] == 'delivered' else 'kept-existing') / slug / f.name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(f, dst)
 
 
 def refresh_plex():
@@ -647,6 +676,7 @@ def serve():
         try:
             decisions()
             promote()
+            approved()
             refresh_plex()
             if time.time() >= next_cycle or trigger.exists():
                 trigger.unlink(missing_ok=True)
