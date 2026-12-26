@@ -134,15 +134,15 @@ class Plex:
         with urllib.request.urlopen(r, timeout=60) as f:
             return f.read()
 
-    def refresh(self, kind, slug, s, e):
+    def refresh(self, slug, s):
+        """Plex fetches new art for an episode only when its season is refreshed with force."""
         sections = ET.fromstring(self.req('GET', '/library/sections')).findall('Directory')
         key = next(d.get('key') for d in sections if d.get('title') == self.section)
-        tail = f'tvsportsdb-{kind}-{slug}-{s}' + (f'-{e}' if kind == 'episode' else '')
-        rows = ET.fromstring(self.req('GET', f"/library/sections/{key}/all?type={4 if kind == 'episode' else 3}"))
-        hit = next((v for v in rows if (v.get('guid') or '').endswith('/' + tail)), None)
+        rows = ET.fromstring(self.req('GET', f'/library/sections/{key}/all?type=3'))
+        hit = next((v for v in rows if (v.get('guid') or '').endswith(f'/tvsportsdb-season-{slug}-{s}')), None)
         if hit is None:
             return False
-        self.req('PUT', f"/library/metadata/{hit.get('ratingKey')}/refresh")
+        self.req('PUT', f"/library/metadata/{hit.get('ratingKey')}/refresh?force=1")
         return True
 
 
@@ -526,18 +526,19 @@ def promote():
 
 
 def refresh_plex():
-    state, changed = load_state(), False
-    for key, v in state['items'].items():
-        if v.get('status') != 'delivered' or v.get('plex') != 'todo':
-            continue
-        s, e = (int(x) for x in v['code'][1:].split('E'))
+    state, seasons = load_state(), {}
+    for v in state['items'].values():
+        if v.get('status') == 'delivered' and v.get('plex') == 'todo':
+            seasons.setdefault((v['slug'], int(v['code'][1:].split('E')[0])), []).append(v)
+    for (slug, s), items in seasons.items():
         try:
-            v['plex'] = 'refreshed' if Plex().refresh('episode' if key.startswith('episode:') else 'season', v['slug'], s, e) else 'not in Plex yet'
+            done = 'refreshed' if Plex().refresh(slug, s) else 'not in Plex yet'
         except Exception as ex:
             log('Plex refresh failed:', type(ex).__name__)
             break
-        changed = True
-    if changed:
+        for v in items:
+            v['plex'] = done
+    if seasons:
         write_json(STATE, state)
 
 

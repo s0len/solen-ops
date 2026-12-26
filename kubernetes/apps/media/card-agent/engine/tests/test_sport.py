@@ -237,6 +237,14 @@ class Flow(unittest.TestCase):
             self.assertEqual(len(list(worker.EXCHANGE.glob('pending/*'))), 1)
             self.assertEqual(len(worker.load_state()['backfill']), 1)
 
+    def test_one_plex_refresh_per_season(self):
+        item = lambda e: {'status': 'delivered', 'plex': 'todo', 'slug': 'formula-1-2026', 'code': f'S01E0{e}'}
+        worker.write_json(worker.STATE, {'items': {'episode:1': item(1), 'episode:2': item(2)}})
+        with mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
+            worker.refresh_plex()
+        r.assert_called_once_with('formula-1-2026', 1)
+        self.assertEqual({v['plex'] for v in worker.load_state()['items'].values()}, {'refreshed'})
+
     def test_posters_can_be_off(self):
         cfg = worker.HOME / 'recipes/formula-1/sport.json'
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'posters': False}))
