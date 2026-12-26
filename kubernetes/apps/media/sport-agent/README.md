@@ -12,11 +12,12 @@ pod, PVC, Hermes login, memory and review prompt.
 
 - **No spoilers.** No score, standings, podium, trophy or celebration on a card. Shows after a race take stills from an
   earlier session of the same weekend.
-- **Posters follow CL2K**, like the series, without the white frame. The show poster shows last season's champion. A round
-  poster shows the winner of the previous round in the same season; round 1 takes the last round of the season before.
-  The first batches are made by hand, so every recipe has `"posters": false` for now. After the owner's yes, put a poster
-  in `sport-engine/approved/<show slug>/<round>.jpg` (`approved/motogp-2026/06.jpg`). The worker uploads it and moves it
-  to `approved/uploaded`, or to `approved/kept-existing` when the place already has other art.
+- **Posters follow the picked concept**, like the cards. In the racing series a round honours the winner of the round
+  before ("ROUND 07 WINNER"), round 1 the last race of the season before. The last race of a weekend counts, and a
+  cancelled round is skipped. Knockout rounds in football, NFL, NHL and NBA honour the reigning champion.
+- **Posters made by hand** go in `sport-engine/approved/<show slug>/<round>.jpg` (`approved/motogp-2026/06.jpg`). The
+  worker uploads them and moves them to `approved/uploaded`, or to `approved/kept-existing` when the place already has
+  other art.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
@@ -31,7 +32,7 @@ folder are uploaded; one you deleted is held instead.
 
 The reviewer's ChatGPT quota is shared with `card-agent` and `alert-agent`. The first backfill night used all of it, and
 all three stopped. Files older than 3 days (`SPORT_NEW_FILE_DAYS`) and posters are therefore limited to
-`SPORT_BACKFILL_PER_HOUR` (4). New files are not limited. "Codex provider quota exhausted" in `/opt/data/cron/output`
+`SPORT_BACKFILL_PER_HOUR` (5). New files are not limited. "Codex provider quota exhausted" in `/opt/data/cron/output`
 means the quota is out; the line says when it is back.
 
 ## How an image is uploaded

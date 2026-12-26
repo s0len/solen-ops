@@ -38,9 +38,8 @@ class Tribute(unittest.TestCase):
 
     def test_winner_modes(self):
         r = lambda p, pos='1': {'idPlayer': p, 'intPosition': pos}
-        self.assertEqual(tribute.pick_winner([[r('a')], [r('b')], [r('a')]], 'most_wins')['idPlayer'], 'a')
-        self.assertEqual(tribute.pick_winner([[r('a')], [r('b')]], 'most_wins')['idPlayer'], 'b')
-        self.assertIsNone(tribute.pick_winner([[r('a'), r('b')]], None))
+        self.assertEqual(tribute.pick_winner([[r('a')], [r('b')]])['idPlayer'], 'b')
+        self.assertIsNone(tribute.pick_winner([[r('a'), r('b')]]))
 
     def test_champion_by_score_then_shootout(self):
         f = lambda **k: {'intRound': '200', 'intHomeScore': '1', 'intAwayScore': '1', **k}
@@ -69,16 +68,43 @@ class Tribute(unittest.TestCase):
             e['dateEvent'] = '2999-01-01'
             self.assertEqual(w.find('x-2026-2027', {'title': 'Final'}, [], cfg), ('pending', None))
 
-    def test_never_the_shows_own_year(self):
+    def rounds(self, d, this, last=(), winners=None):
+        """this/last: (round, name, date, status) per race; a race's id is its date, and its winner is looked up by that."""
+        rows = lambda xs: [{'idEvent': day, 'intRound': str(n), 'strEvent': name, 'dateEvent': day, 'strStatus': st} for n, name, day, st in xs]
+        winners = winners or {}
+        w = tribute.Winners(d, key='k')
+
+        def get(path):
+            if path.startswith('eventsseason'):
+                return {'events': rows(this if path.endswith('2026') else last)}
+            day = path.split('=')[1]
+            return {'results': [{'intPosition': '1', 'idPlayer': winners[day], 'strPlayer': winners[day]}] if day in winners else []}
+        w.get = get
+        w.describe = lambda win, e, y: {'winner': win['strPlayer'], 'season': y}
+        seasons = [{'id': n, 'number': n, 'title': name} for n, name, _, _ in this if 'Race 1' not in name]
+        return lambda n: w.find('x-2026', next(s for s in seasons if s['number'] == n), seasons, {'league': 1, 'winner': 'race'})
+
+    def test_the_round_before_is_honoured(self):
+        with tempfile.TemporaryDirectory() as d:
+            find = self.rounds(d, [(1, 'Dutch Grand Prix', '2026-01-04', ''), (2, 'Berlin Grand Prix', '2026-01-10', ''), (3, 'Berlin Grand Prix', '2026-01-11', ''),
+                                   (4, 'Welsh Grand Prix', '2026-01-18', 'CANC'), (5, 'Spanish Grand Prix', '2026-01-25', ''),
+                                   (6, 'French Grand Prix', '2999-01-01', ''), (7, 'Italian Grand Prix', '2999-01-08', '')],
+                               [(1, 'Dutch Grand Prix', '2025-01-04', ''), (2, 'Abu Dhabi Grand Prix', '2025-12-01', '')],
+                               {'2025-12-01': 'Z', '2026-01-04': 'A', '2026-01-10': 'B', '2026-01-11': 'C', '2026-01-25': 'E'})
+            got = lambda n: (find(n)[1] or {}).get('winner')
+            self.assertEqual([got(n) for n in (1, 2, 3, 4, 5, 6)], ['Z', 'A', 'B', 'C', 'C', 'E'])
+            self.assertEqual((find(1)[1]['year'], find(5)[1]['year']), ('2025 FINALE', 'ROUND 03'))
+            self.assertEqual(find(7), ('pending', None))
+
+    def test_the_last_race_of_a_weekend_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            find = self.rounds(d, [(1, 'Dutch Round Race 1', '2026-01-03', ''), (1, 'Dutch Round Race 2', '2026-01-04', ''), (2, 'Czech Round Race 2', '2026-01-11', '')],
+                               winners={'2026-01-03': 'A', '2026-01-04': 'B'})
+            self.assertEqual(find(2)[1]['winner'], 'B')
+
+    def test_seasons_before(self):
         self.assertEqual(tribute.previous_seasons('formula-1-2027', 2), ['2026', '2025'])
         self.assertEqual(tribute.previous_seasons('formula-e-2026-2027', 1), ['2025-2026'])
-
-    def test_undecided_edition_waits(self):
-        with tempfile.TemporaryDirectory() as d:
-            w = tribute.Winners(d, key='k')
-            w.get = lambda p: {'events': [ev('Dutch Grand Prix', 'Circuit Zandvoort', '2999-01-01')]}
-            season = {'id': 1, 'number': 1, 'title': 'Dutch Grand Prix'}
-            self.assertEqual(w.find('formula-1-2027', season, [season], {'league': 1}), ('pending', None))
 
 
 class Art(unittest.TestCase):

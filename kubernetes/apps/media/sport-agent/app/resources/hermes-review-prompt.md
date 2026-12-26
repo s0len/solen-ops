@@ -14,7 +14,7 @@ For every job, in order:
    - No fight that is clearly decided: a fighter down, a stoppage, a referee holding up a hand.
    - A field of cars or bikes together at the start is fine.
    Spoilers, on a season poster:
-   - The poster honours the winner of the LAST edition. The job line names that winner and year. That winner's name, picture and trophy are right there on purpose. Nothing about the edition in the poster's own year may be shown.
+   - The poster honours the winner of the ROUND BEFORE this one ("ROUND 07 WINNER"; on round 1 "2025 FINALE WINNER"), or in knockout rounds the reigning champion. The job line names that winner. That name and picture are right there on purpose. Nothing about the result of the event on the poster itself may be shown.
    - When the job says no winner is known, the poster must not name one.
    Quality, on both:
    - The still is sharp and well lit and belongs to this sport. No adverts, studio slates, full-screen name graphics, subtitles or broadcaster logos.

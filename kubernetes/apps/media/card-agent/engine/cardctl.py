@@ -38,7 +38,7 @@ def describe_sport(m):
     what = 'season poster (1000x1500)' if m['kind'] == 'poster' else 'episode card (1920x1080)'
     lines = [f"JOB {m['job']}", f"  {what}   show: {m['show']}   event: {m.get('season')}   {m['code']}   title: {json.dumps(m['title'], ensure_ascii=False)}"]
     if m['kind'] == 'poster':
-        lines.append(f"  tribute to the winner of the last edition: {m.get('tribute') or 'none known, so the poster names no winner'}")
+        lines.append(f"  tribute to the winner of the round before, or the reigning champion: {m.get('tribute') or 'none known, so the poster names no winner'}")
     if m.get('offset'):
         lines.append(f"  note: retry round, earlier pictures were rejected: {m.get('retry_note', '')}")
     if m.get('missing'):

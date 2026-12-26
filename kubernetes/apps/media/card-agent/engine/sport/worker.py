@@ -43,7 +43,7 @@ CYCLE = int(E('SPORT_CYCLE_SECONDS', '300'))
 POSTER_SWEEP = int(E('SPORT_POSTER_SWEEP_SECONDS', '10800'))
 MAX_JOBS = int(E('SPORT_MAX_JOBS_PER_CYCLE', '4'))
 MAX_PENDING = int(E('SPORT_MAX_PENDING', '8'))
-BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '4'))
+BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '5'))
 NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
 PLEX_WAIT = 300
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
@@ -344,7 +344,7 @@ class Cycle:
             if cur.get('status') != 'retry':
                 self.mark(key, 'queued', **base)
             return 'full'
-        still = self.tribute_file(show['slug'], season, trib, cfg)
+        still = None
         if not trib and cfg.get('poster_source'):
             still = self.own_file(base['show'], season['number'], cfg['poster_source'])
             if not still:
@@ -359,16 +359,6 @@ class Cycle:
 
     def own_file(self, show, number, pattern):
         hits = [f for f in self.files if f['show'] == show and f['s'] == number and re.search(pattern, f['title'], re.I)]
-        return max(hits, key=lambda f: f['e'])['path'] if hits else None
-
-    def tribute_file(self, slug, season, trib, cfg):
-        if not trib:
-            return None
-        old = re.sub(r'20\d\d(?:-20\d\d)?$', trib['season'], slug)
-        race = re.compile(cfg['tribute'].get('race_file', r'^(race|grand prix|race two|race 2|e-?prix)$'), re.I)
-        title = tribute.tokens(season['title'])
-        hits = [f for f in self.files if f.get('slug') == old and race.search(f['title'])
-                and tribute.tokens(re.sub(r'^\d+ ', '', Path(f['path']).parent.name)) == title]
         return max(hits, key=lambda f: f['e'])['path'] if hits else None
 
     def submit(self, key, base, recipe, kind, show, spec, extra):

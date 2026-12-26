@@ -1,4 +1,4 @@
-"""Who won the previous edition of an event, from TheSportsDB."""
+"""Whom a season poster honours, from TheSportsDB: the winner of the round before, or the reigning champion."""
 import collections
 import datetime as dt
 import json
@@ -14,6 +14,8 @@ API = 'https://www.thesportsdb.com/api/v1/json'
 STOP = set('''grand prix gp eprix e round race the of de la at in and by powered presented running circuit circuito
 circuits international autodromo autodrom automotodrom autodrome speedway raceway street streets racing course motor park track
 world superpole motogp motorsports angel nieto'''.split())
+OFF = ('CANC', 'PST', 'ABD', 'CANCELLED', 'POSTPONED')
+GIVE_UP_DAYS = 14
 SESSION = re.compile(r'practice|qualif|sprint|shootout|testing|\btest\b|warm.?up|shakedown|pre-?season|superpole', re.I)
 
 
@@ -62,17 +64,19 @@ def previous_seasons(slug, back=3):
     return [f'{a - n}-{b - n}' if b else str(a - n) for n in range(1, back + 1)]
 
 
-def pick_winner(results, mode):
-    """results: one result list per race, in race order. most_wins: ties go to the last race's winner."""
+def pick_winner(results):
+    """results: one result list per race, in race order. The last race with a single first place counts."""
     firsts = [r for r in ([x for x in rows if str(x.get('intPosition')) == '1'] for rows in results) if len(r) == 1]
-    firsts = [r[0] for r in firsts]
-    if not firsts:
-        return None
-    if mode != 'most_wins':
-        return firsts[-1]
-    wins = collections.Counter(r['idPlayer'] for r in firsts)
-    top = max(wins.values())
-    return next(r for r in reversed(firsts) if wins[r['idPlayer']] == top)
+    return firsts[-1][0] if firsts else None
+
+
+def main_races(events):
+    """One race per round, in date order: the last one of the weekend, so Race 2 in Superbike."""
+    last = {}
+    for e in sorted(events, key=lambda e: (e.get('dateEvent') or '', e.get('strTime') or '')):
+        if e.get('dateEvent') and str(e.get('intRound') or '').isdigit() and not SESSION.search(e['strEvent']):
+            last[int(e['intRound'])] = e
+    return sorted(last.values(), key=lambda e: (e['dateEvent'], int(e['intRound'])))
 
 
 def champion(events):
@@ -133,28 +137,40 @@ class Winners:
         return data
 
     def find(self, slug, season, seasons, cfg):
-        """('ok', tribute), ('pending', None) while the last edition is undecided, ('none', None) for a new event.
-        Never looks at the show's own year."""
+        """('ok', tribute), ('pending', None) while the round before is undecided, ('none', None) when there is nobody to honour."""
         if cfg.get('winner') in ('champion', 'series_champion'):
             return self.reigning(slug, season, cfg)
-        today = dt.date.today().isoformat()
-        for year in previous_seasons(slug):
-            events = self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
-            g = match(season['title'], (season.get('venue') or {}).get('name'), group_events(events))
-            if not g:
+        m = re.search(r'20\d\d(?:-20\d\d)?$', slug)
+        if not m:
+            return 'none', None
+        year = m[0]
+        now = self.calendar(cfg, year)
+        g = match(season['title'], (season.get('venue') or {}).get('name'), group_events(now))
+        if not g:
+            return 'none', None
+        rounds = main_races(g['events'])
+        mine = rounds[min(ordinal(season, seasons), len(rounds) - 1)]
+        races = main_races(now)
+        at = next(i for i, e in enumerate(races) if e['idEvent'] == mine['idEvent'])
+        before = [(year, e) for e in races[:at]]
+        for old in previous_seasons(slug, 1):
+            before = [(old, e) for e in main_races(self.calendar(cfg, old))] + before
+        for y, e in reversed(before):
+            if (e.get('strStatus') or '').upper() in OFF or (e.get('strPostponed') or '').lower() == 'yes':
                 continue
-            done = [e for e in g['events'] if (e.get('dateEvent') or '9') < today]
-            if len(done) < len(g['events']):
+            day = dt.date.fromisoformat(e['dateEvent'])
+            if day >= dt.date.today():
                 return 'pending', None
-            if cfg.get('winner') != 'most_wins':
-                done = [done[min(ordinal(season, seasons), len(done) - 1)]]
-            results = [self.get(f"eventresults.php?id={e['idEvent']}").get('results') or [] for e in done]
-            if not all(results):
-                return 'pending', None
-            win = pick_winner(results, cfg.get('winner'))
+            win = pick_winner([self.get(f"eventresults.php?id={e['idEvent']}").get('results') or []])
             if win:
-                return 'ok', self.describe(win, done[-1], year)
+                got = self.describe(win, e, y)
+                return 'ok', {**got, 'year': f"ROUND {int(e['intRound']):02d}" if y == year else f'{y} FINALE'}
+            if dt.date.today() - day < dt.timedelta(days=GIVE_UP_DAYS):
+                return 'pending', None
         return 'none', None
+
+    def calendar(self, cfg, year):
+        return self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
 
     def reigning(self, slug, season, cfg):
         if not re.search(cfg['rounds'], season['title'], re.I):
