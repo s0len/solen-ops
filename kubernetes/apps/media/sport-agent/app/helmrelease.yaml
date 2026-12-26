@@ -71,7 +71,7 @@ spec:
               PORT: &port 8080
               HOME: /opt/cards/home
               # Families that upload to tvsportsdb, comma separated ("all" for every one). The rest go to Granska-kort/sport.
-              SPORT_LIVE: all
+              SPORT_LIVE: formula-1,motogp,formula-e,indycar,worldsbk,worldssp,premier-league,uefa,figure-skating,isle-of-man-tt
               SPORT_IGNORE_SHOWS: FIFA World Cup 2026
               CARDS_EXCHANGE: /exchange
               CARDS_STATE: /state/state.json
