@@ -335,7 +335,7 @@ class Cycle:
         if cur.get('status') == 'pending':
             return None
         trib, state = None, 'none'
-        if cfg.get('tribute') and not tribute.SESSION.search(season['title']):
+        if cfg.get('tribute') and not tribute.SESSION.search(tribute.TAIL.sub('', season['title'])):
             state, trib = self.winners.find(show['slug'], season, show['seasons'], cfg['tribute'])
         if late and not trib and not moved:
             return None

@@ -369,5 +369,12 @@ class Flow(unittest.TestCase):
         self.assertTrue((worker.EXCHANGE / 'pending/formula-1-2026__S01E00').exists())
 
 
+class RoundNamedAfterASession(unittest.TestCase):
+    def test_the_second_race_keeps_its_place(self):
+        rows = [{'id': 1, 'number': 12, 'title': 'Shanghai ePrix'}, {'id': 2, 'number': 13, 'title': 'Shanghai ePrix Free Practice 3'},
+                {'id': 3, 'number': 14, 'title': 'Tokyo ePrix'}]
+        self.assertEqual([tribute.ordinal(r, rows) for r in rows], [0, 1, 0])
+
+
 if __name__ == '__main__':
     unittest.main()

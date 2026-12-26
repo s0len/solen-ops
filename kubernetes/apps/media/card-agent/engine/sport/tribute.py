@@ -17,6 +17,7 @@ world superpole motogp motorsports angel nieto'''.split())
 OFF = ('CANC', 'PST', 'ABD', 'CANCELLED', 'POSTPONED')
 GIVE_UP_DAYS = 14
 SESSION = re.compile(r'practice|qualif|sprint|shootout|testing|\btest\b|warm.?up|shakedown|pre-?season|superpole', re.I)
+TAIL = re.compile(r'(?<=\w)\s+(?:free\s+)?(?:practice|qualifying)\b.*$', re.I)
 
 
 def tokens(text):
@@ -27,8 +28,9 @@ def tokens(text):
 
 def ordinal(season, seasons):
     """0 for the first race of a double-header, 1 for the second."""
-    mine = tokens(season['title'])
-    same = [s for s in sorted(seasons, key=lambda s: s['number']) if tokens(s['title']) == mine and not SESSION.search(s['title'])]
+    name = lambda s: TAIL.sub('', s['title'])
+    mine = tokens(name(season))
+    same = [s for s in sorted(seasons, key=lambda s: s['number']) if tokens(name(s)) == mine and not SESSION.search(name(s))]
     return next((i for i, s in enumerate(same) if s['id'] == season['id']), 0)
 
 
@@ -145,7 +147,7 @@ class Winners:
             return 'none', None
         year = m[0]
         now = self.calendar(cfg, year)
-        g = match(season['title'], (season.get('venue') or {}).get('name'), group_events(now))
+        g = match(TAIL.sub('', season['title']), (season.get('venue') or {}).get('name'), group_events(now))
         if not g:
             return 'none', None
         rounds = main_races(g['events'])
