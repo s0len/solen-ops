@@ -43,6 +43,8 @@ CYCLE = int(E('SPORT_CYCLE_SECONDS', '300'))
 POSTER_SWEEP = int(E('SPORT_POSTER_SWEEP_SECONDS', '10800'))
 MAX_JOBS = int(E('SPORT_MAX_JOBS_PER_CYCLE', '4'))
 MAX_PENDING = int(E('SPORT_MAX_PENDING', '8'))
+BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '4'))
+NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
 POSTER_DELAY_DAYS = int(E('SPORT_POSTER_DELAY_DAYS', '7'))
 MAX_ERRORS = int(E('SPORT_MAX_ERRORS', '3'))
@@ -212,14 +214,23 @@ class Cycle:
         for f in retry + [f for f in todo if f not in retry]:
             if self.room <= 0:
                 break
+            self.backfill = time.time() - f['mtime'] > NEW_FILE_DAYS * 86400
+            if self.backfill and self.backfill_full():
+                continue
             self.guard(paths.get(f['path']) or 'file:' + f['path'], {'show': f['show'], 'code': item_code(f['s'], f['e']), 'title': f['title']},
                        lambda f=f: self.card(f, paths))
+        self.backfill = True
         if self.dry or time.time() - self.state.get('poster_sweep', 0) >= POSTER_SWEEP or any(
                 v['status'] in ('retry', 'queued') and k.startswith('season:') for k, v in self.items.items()):
             if self.posters() and not self.dry:
                 self.state['poster_sweep'] = time.time()
         if not self.dry:
             write_json(STATE, self.state)
+
+    def backfill_full(self):
+        """Old files and posters share the reviewer's ChatGPT quota with other agents, so they go a few an hour."""
+        self.state['backfill'] = [t for t in self.state.get('backfill', []) if t > time.time() - 3600]
+        return not self.dry and len(self.state['backfill']) >= BACKFILL_PER_HOUR
 
     def guard(self, key, base, fn):
         try:
@@ -314,7 +325,7 @@ class Cycle:
             return self.mark(key, 'waiting', **base, reason={'pending': 'last edition is not decided yet'}.get(state, 'no earlier edition found; made when the first file lands'))
         if not replaceable(season.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=season['url_poster'])
-        if self.room <= 0:
+        if self.room <= 0 or self.backfill_full():
             if cur.get('status') != 'retry':
                 self.mark(key, 'queued', **base)
             return 'full'
@@ -350,6 +361,8 @@ class Cycle:
         self.room -= 1
         if self.dry:
             return
+        if self.backfill:
+            self.state.setdefault('backfill', []).append(time.time())
         cur = self.items.get(key, {})
         offset = cur.get('offset', 0) if cur.get('status') == 'retry' else 0
         name = f"{base['slug']}__{base['code']}"

@@ -224,6 +224,19 @@ class Flow(unittest.TestCase):
             stills = [a[0][5]['still_file'] for a in sub.call_args_list if a[0][3] == 'poster']
             self.assertEqual(stills, [want] if want else [])
 
+    def test_old_files_are_paced_and_new_ones_are_not(self):
+        cfg = worker.HOME / 'recipes/formula-1/sport.json'
+        cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'posters': False}))
+        with mock.patch.object(worker, 'BACKFILL_PER_HOUR', 1):
+            worker.write_json(worker.STATE, {'items': {}, 'backfill': [worker.time.time()]})
+            worker.Cycle().run()
+            self.assertEqual(list((worker.EXCHANGE).glob('pending/*')), [])
+            recent = worker.time.time() - 600
+            os.utime(self.file, (recent, recent))
+            worker.Cycle().run()
+            self.assertEqual(len(list(worker.EXCHANGE.glob('pending/*'))), 1)
+            self.assertEqual(len(worker.load_state()['backfill']), 1)
+
     def test_posters_can_be_off(self):
         cfg = worker.HOME / 'recipes/formula-1/sport.json'
         cfg.write_text(json.dumps({**json.loads(cfg.read_text()), 'posters': False}))

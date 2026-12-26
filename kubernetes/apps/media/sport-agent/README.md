@@ -27,6 +27,13 @@ pod, PVC, Hermes login, memory and review prompt.
 only writes to `Granska-kort/sport/<family>/{kort,posters}`. When a family goes live, the shadow pictures still in that
 folder are uploaded; one you deleted is held instead.
 
+## Pace
+
+The reviewer's ChatGPT quota is shared with `card-agent` and `alert-agent`. The first backfill night used all of it, and
+all three stopped. Files older than 3 days (`SPORT_NEW_FILE_DAYS`) and posters are therefore limited to
+`SPORT_BACKFILL_PER_HOUR` (4). New files are not limited. "Codex provider quota exhausted" in `/opt/data/cron/output`
+means the quota is out; the line says when it is back.
+
 ## How an image is uploaded
 
 As the web editor does it: `POST /media/upload` with the numeric row id, then `PUT url_poster` on the row. Only the PUT
