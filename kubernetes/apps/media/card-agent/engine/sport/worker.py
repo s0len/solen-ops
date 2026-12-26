@@ -171,6 +171,8 @@ class Cycle:
         self.state = load_state()
         self.items = self.state['items']
         self.recipes = load_recipes()
+        never = HOME / 'never-make.json'
+        self.never = json.loads(never.read_text()) if never.exists() else {}
         self.files = [f for f in scan_library(LIBRARY) if f['show'] not in IGNORE]
         self.shows = {}
         self.eps = {}
@@ -281,6 +283,8 @@ class Cycle:
         if stale and key not in self.items:
             self.items[key] = {'status': 'error', 'since': iso()}
         paths[f['path']] = key
+        if self.never.get(str(row['id'])) == row['title']:
+            return self.mark(key, 'skipped', **base, reason='this tvsportsdb row is going to be removed')
         if not self.todo(key, f['recipe']):
             return
         cur = self.items.get(key, {})

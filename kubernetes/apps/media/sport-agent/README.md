@@ -21,6 +21,8 @@ pod, PVC, Hermes login, memory and review prompt.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
+- `sport-engine/never-make.json` (`{"<episode id>": "<title>"}`) lists tvsportsdb rows that will be removed. They get no
+  card. An upload locks its row, and the tvsportsdb sync never renumbers or removes a season with a locked row.
 
 ## Going live
 

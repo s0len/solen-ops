@@ -195,6 +195,18 @@ class Flow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_a_row_that_will_be_removed_gets_no_card(self):
+        f = worker.HOME / 'never-make.json'
+        f.write_text(json.dumps({'9': 'Another title'}))
+        c = worker.Cycle()
+        c.run()
+        self.assertEqual(c.items['episode:9']['status'], 'pending')
+        f.write_text(json.dumps({'9': 'Race'}))
+        c = worker.Cycle()
+        c.items.pop('episode:9')
+        c.run()
+        self.assertEqual(c.items['episode:9']['status'], 'skipped')
+
     def test_a_skipped_file_gets_no_card(self):
         p = worker.HOME / 'recipes/formula-1/sport.json'
         p.write_text(json.dumps({**json.loads(p.read_text()), 'skip': ['formula-1-2026 S01E02']}))
