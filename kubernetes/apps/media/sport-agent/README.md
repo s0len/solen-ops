@@ -39,7 +39,7 @@ writes a revision (so it can be reverted) and locks the field against the sync. 
 is removed again, because a locked season is never pruned when a calendar changes, and the sync sets no season posters.
 
 API keys on tvsportsdb only raise the rate limit and give no role, so the agent logs in as its own editor user
-(`HERMES_USER`, `HERMES_PASS` in the 1Password item `tvsportsdb`, no 2FA). Afterwards it refreshes the season in Plex with `force=1`: refreshing only the episode keeps the old picture.
+(`HERMES_USER`, `HERMES_PASS` in the 1Password item `tvsportsdb`, no 2FA). Afterwards it refreshes the season in Plex with `force=1`: refreshing only the episode keeps the old picture. Plex ignores a second refresh of the same season within about a minute, so the worker compares the picture in Plex with the uploaded one and asks again until they match (`plex: shown` in the state).
 
 Season rows get renumbered to other events (F1 round 23 went from Qatar to Abu Dhabi). The agent remembers which event
 a poster was made for and makes a new one when the row changes. A file whose title differs from its row is never carded.

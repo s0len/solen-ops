@@ -237,13 +237,34 @@ class Flow(unittest.TestCase):
             self.assertEqual(len(list(worker.EXCHANGE.glob('pending/*'))), 1)
             self.assertEqual(len(worker.load_state()['backfill']), 1)
 
-    def test_one_plex_refresh_per_season(self):
-        item = lambda e: {'status': 'delivered', 'plex': 'todo', 'slug': 'formula-1-2026', 'code': f'S01E0{e}'}
+    def test_plex_is_asked_until_it_shows_the_uploaded_picture(self):
+        new, shows = 'new', {'S01E01': 'old', 'S01E02': 'old'}
+        item = lambda e: {'status': 'delivered', 'plex': 'todo', 'slug': 'formula-1-2026', 'code': f'S01E0{e}', 'md5': new}
         worker.write_json(worker.STATE, {'items': {'episode:1': item(1), 'episode:2': item(2)}})
-        with mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
+        plex = lambda: {v['code']: v['plex'] for v in worker.load_state()['items'].values()}
+
+        def later(seconds):
+            st = worker.load_state()
+            for v in st['plex_sent'].values():
+                v['at'] -= seconds
+            worker.write_json(worker.STATE, st)
+        with mock.patch.object(worker.Plex, 'picture', lambda s, slug, code: shows[code]), \
+                mock.patch.object(worker.Plex, 'refresh', return_value=True) as r:
             worker.refresh_plex()
-        r.assert_called_once_with('formula-1-2026', 1)
-        self.assertEqual({v['plex'] for v in worker.load_state()['items'].values()}, {'refreshed'})
+            r.assert_called_once_with('formula-1-2026', 1)
+            worker.refresh_plex()
+            self.assertEqual(r.call_count, 1)
+            shows['S01E01'] = new
+            later(301)
+            worker.refresh_plex()
+            self.assertEqual((r.call_count, plex()), (2, {'S01E01': 'shown', 'S01E02': 'refreshed'}))
+            shows['S01E02'] = new
+            later(301)
+            worker.refresh_plex()
+            self.assertEqual(r.call_count, 2)
+            later(301)
+            worker.refresh_plex()
+        self.assertEqual((r.call_count, set(plex().values()), worker.load_state()['plex_sent']), (2, {'shown'}, {}))
 
     def test_posters_can_be_off(self):
         cfg = worker.HOME / 'recipes/formula-1/sport.json'

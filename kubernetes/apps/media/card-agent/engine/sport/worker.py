@@ -45,6 +45,7 @@ MAX_JOBS = int(E('SPORT_MAX_JOBS_PER_CYCLE', '4'))
 MAX_PENDING = int(E('SPORT_MAX_PENDING', '8'))
 BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '4'))
 NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
+PLEX_WAIT = 300
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
 POSTER_DELAY_DAYS = int(E('SPORT_POSTER_DELAY_DAYS', '7'))
 MAX_ERRORS = int(E('SPORT_MAX_ERRORS', '3'))
@@ -128,18 +129,32 @@ class Plex:
     def __init__(self):
         self.url, self.token = E('PLEX_URL', '').rstrip('/'), E('PLEX_TOKEN', '')
         self.section = E('SPORT_PLEX_SECTION', 'Sport')
+        self.lists = {}
 
     def req(self, method, path):
         r = urllib.request.Request(self.url + path, method=method, headers={'X-Plex-Token': self.token, 'Accept': 'application/xml'})
         with urllib.request.urlopen(r, timeout=60) as f:
             return f.read()
 
+    def rows(self, kind):
+        if kind not in self.lists:
+            sections = ET.fromstring(self.req('GET', '/library/sections')).findall('Directory')
+            key = next(d.get('key') for d in sections if d.get('title') == self.section)
+            found = ET.fromstring(self.req('GET', f'/library/sections/{key}/all?type={kind}'))
+            self.lists[kind] = {(v.get('guid') or '').rsplit('/', 1)[-1]: v for v in found}
+        return self.lists[kind]
+
+    def picture(self, slug, code):
+        """md5 of the picture Plex shows. Plex keeps the uploaded bytes as they are."""
+        s, _, e = code[1:].partition('E')
+        row = self.rows(4).get(f'tvsportsdb-episode-{slug}-{int(s)}-{int(e)}') if e else self.rows(3).get(f'tvsportsdb-season-{slug}-{int(s)}')
+        if row is None or not row.get('thumb'):
+            return None
+        return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
+
     def refresh(self, slug, s):
         """Plex fetches new art for an episode only when its season is refreshed with force."""
-        sections = ET.fromstring(self.req('GET', '/library/sections')).findall('Directory')
-        key = next(d.get('key') for d in sections if d.get('title') == self.section)
-        rows = ET.fromstring(self.req('GET', f'/library/sections/{key}/all?type=3'))
-        hit = next((v for v in rows if (v.get('guid') or '').endswith(f'/tvsportsdb-season-{slug}-{s}')), None)
+        hit = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}')
         if hit is None:
             return False
         self.req('PUT', f"/library/metadata/{hit.get('ratingKey')}/refresh?force=1")
@@ -448,7 +463,7 @@ def deliver(state, meta, src):
     url = put()
     METRICS['delivered_total'] += 1
     log('delivered', meta['job'], url)
-    return {'status': 'delivered', 'url': url, 'plex': 'todo'}
+    return {'status': 'delivered', 'url': url, 'plex': 'todo', 'md5': hashlib.md5(Path(src).read_bytes()).hexdigest()}
 
 
 def decisions():
@@ -526,19 +541,36 @@ def promote():
 
 
 def refresh_plex():
+    """Plex ignores a second refresh of a season that comes too soon, so each picture is compared until it is the uploaded one."""
     state, seasons = load_state(), {}
+    sent = state.setdefault('plex_sent', {})
     for v in state['items'].values():
-        if v.get('status') == 'delivered' and v.get('plex') == 'todo':
+        if v.get('status') == 'delivered' and v.get('plex') != 'shown':
             seasons.setdefault((v['slug'], int(v['code'][1:].split('E')[0])), []).append(v)
+    plex, changed = Plex(), False
     for (slug, s), items in seasons.items():
+        last = sent.get(f'{slug}/{s}', {'at': 0, 'tries': 0})
+        if time.time() - last['at'] < min(PLEX_WAIT * 2 ** max(0, last['tries'] - 1), 6 * 3600):
+            continue
+        changed = True
         try:
-            done = 'refreshed' if Plex().refresh(slug, s) else 'not in Plex yet'
+            for v in items:
+                if not v.get('md5'):
+                    v['md5'] = hashlib.md5(Path(v['file']).read_bytes()).hexdigest()
+                if plex.picture(slug, v['code']) == v['md5']:
+                    v['plex'] = 'shown'
+            left = [v for v in items if v['plex'] != 'shown']
+            if not left:
+                sent.pop(f'{slug}/{s}', None)
+                continue
+            done = 'refreshed' if plex.refresh(slug, s) else 'not in Plex yet'
         except Exception as ex:
             log('Plex refresh failed:', type(ex).__name__)
             break
-        for v in items:
+        for v in left:
             v['plex'] = done
-    if seasons:
+        sent[f'{slug}/{s}'] = {'at': time.time(), 'tries': last['tries'] + 1}
+    if changed:
         write_json(STATE, state)
 
 
