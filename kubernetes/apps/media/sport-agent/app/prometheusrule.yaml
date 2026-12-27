@@ -42,7 +42,10 @@ spec:
             severity: warning
 
         - alert: SportAgentItemHeld
-          expr: sport_agent_held_item > 0
+          expr: >-
+            max by (key, show, code, title, reason) (
+              label_replace(sport_agent_held_item, "reason", "$1", "reason", "error x[0-9]+: (.*)")
+            ) > 0
           for: 5m
           annotations:
             summary: "{{ $labels.show }} {{ $labels.code }} got no sport artwork"

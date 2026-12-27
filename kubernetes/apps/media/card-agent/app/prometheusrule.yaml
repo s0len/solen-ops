@@ -71,7 +71,10 @@ spec:
             severity: warning
 
         - alert: CardAgentEpisodeHeld
-          expr: card_agent_held_episode > 0
+          expr: >-
+            max by (key, show, code, title, reason) (
+              label_replace(card_agent_held_episode, "reason", "$1", "reason", "error x[0-9]+: (.*)")
+            ) > 0
           for: 5m
           annotations:
             summary: "{{ $labels.show }} {{ $labels.code }} got no episode card"

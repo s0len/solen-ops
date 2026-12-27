@@ -23,6 +23,7 @@ spec:
             value: Watchdog
             matchType: =
       - receiver: pushover
+        groupInterval: 1h
         matchers:
           - name: alertname
             value: CardAgentEpisodeHeld|SportAgentItemHeld
