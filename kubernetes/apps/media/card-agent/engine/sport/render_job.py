@@ -65,7 +65,29 @@ def save_poster(img, out, max_kb=1500):
     return q, buf.tell()
 
 
+def event_stills(path, jd):
+    """The official picture of the event: its two sides next to each other, since its own title fills the middle, then the whole."""
+    from PIL import Image
+    im = Image.open(path).convert('RGB')
+    w, h = im.size
+    out = []
+    for i, (top, part) in enumerate(((.04, .37), (.16, .37), (.04, .46))):
+        cw, ch = int(w * part), int(w * part * 370 / 416)
+        y = min(int(h * top), max(0, h - ch))
+        both = Image.new('RGB', (1664, 740))
+        for x, box in ((0, (0, y, cw, y + ch)), (832, (w - cw, y, w, y + ch))):
+            both.paste(im.crop(box).resize((832, 740), Image.LANCZOS), (x, 0))
+        out.append(both)
+    out.append(im)
+    for i, x in enumerate(out):
+        out[i] = jd / f'event_{i}.png'
+        x.save(out[i])
+    return out
+
+
 def poster_stills(spec, jd):
+    if spec.get('event_art'):
+        return event_stills(spec['event_art'], jd)
     import cv2
     src, f = spec.get('still_file'), {**FRAMES, **(spec['cfg'].get('poster_frames') or {})}
     if not src or not spec['cfg'].get('stills', True):

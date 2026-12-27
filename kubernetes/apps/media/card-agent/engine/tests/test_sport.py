@@ -155,6 +155,16 @@ class PosterStills(unittest.TestCase):
             self.assertEqual(ns['poster_stills']({'still_file': '/x.mkv', 'cfg': {'stills': False}}, Path('/tmp')), [])
 
 
+class EventArt(unittest.TestCase):
+    def test_only_the_event_with_the_same_title_gives_its_picture(self):
+        with tempfile.TemporaryDirectory() as t:
+            w = tribute.Winners(t)
+            w.calendar = lambda cfg, year: [{'strEvent': 'UFC 1 A vs B', 'strThumb': 'one'}, {'strEvent': 'UFC 11 A vs B', 'strThumb': 'two'}]
+            w.image = lambda url: url
+            self.assertEqual(w.event_art('ufc-2026', {'title': 'UFC 11 A vs B'}, {}), 'two')
+            self.assertIsNone(w.event_art('ufc-2026', {'title': 'UFC 11 A vs C'}, {}))
+
+
 class Flow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

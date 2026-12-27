@@ -174,6 +174,12 @@ class Winners:
     def calendar(self, cfg, year):
         return self.get(f"eventsseason.php?id={cfg['league']}&s={year}").get('events') or []
 
+    def event_art(self, slug, season, cfg):
+        """The official picture of the event with exactly this title, or None."""
+        m = re.search(r'20\d\d(?:-20\d\d)?$', slug)
+        hits = [e for e in self.calendar(cfg, m[0]) if e['strEvent'].casefold() == season['title'].casefold()] if m else []
+        return self.image(hits[0].get('strThumb') or '') if hits else None
+
     def reigning(self, slug, season, cfg):
         if not re.search(cfg['rounds'], season['title'], re.I):
             return 'none', None

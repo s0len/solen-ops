@@ -412,7 +412,7 @@ class Cycle:
         self.winners = tribute.Winners(STATE.parent / 'winners')
         have = {(f['show'], f['s']) for f in self.files}
         shows_on_disk = {f['show'] for f in self.files}
-        done, latest = True, {}
+        latest = {}
         for row in self.by_title.values():
             series, year = slug_year(row['slug'])
             latest[series] = max(latest.get(series, 0), year or 0)
@@ -433,8 +433,8 @@ class Cycle:
                 if got == 'later':
                     return False
                 if got == 'full':
-                    done = False
-        return done
+                    return False
+        return True
 
     def poster(self, recipe, show, season, base, on_disk):
         key, cfg, honour = f"season:{season['id']}", recipe['cfg'], tribute_cfg(recipe, show['slug'])
@@ -468,12 +468,13 @@ class Cycle:
             still = self.own_file(base['show'], season['number'], cfg['poster_source'])
             if not still and on_disk:
                 return self.mark(key, 'waiting', **base, reason='waits for a file to take the still from')
+        art = self.winners.event_art(show['slug'], season, cfg['event_art']) if cfg.get('event_art') and not trib and not still else None
         eps = self.episodes(show['slug'], season['number'])
         full = {**season, 'episodes': eps, 'tribute': trib}
         extra = {'season_id': season['id'], 'season': season['title'], 'bare': bool(cfg.get('poster_source') and not trib and not still),
                  'tribute': f"{trib['winner']} ({trib['team'] or 'no team'}), {trib['season']}" if trib else None,
                  'not_before': (dt.date.fromisoformat(trib['date']) + dt.timedelta(days=POSTER_DELAY_DAYS)).isoformat() if trib and trib.get('date') else None}
-        self.submit(key, base, recipe, 'poster', show, {'season': full, 'still_file': still}, extra)
+        self.submit(key, base, recipe, 'poster', show, {'season': full, 'still_file': still, 'event_art': art}, extra)
         return None
 
     def own_file(self, show, number, pattern):
