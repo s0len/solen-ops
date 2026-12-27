@@ -15,11 +15,12 @@ class ApiError(RuntimeError):
 
 
 class TVSportsDB:
+    logins = {}
+
     def __init__(self, url=None, email=None, password=None):
         self.url = (url or os.environ['TVSPORTSDB_URL']).rstrip('/')
         self.email = email or os.environ.get('TVSPORTSDB_EMAIL')
         self.password = password or os.environ.get('TVSPORTSDB_PASSWORD')
-        self.token, self.token_at = None, 0.0
 
     def call(self, method, path, body=None, headers=None, auth=False, tries=3):
         headers = dict(headers or {})
@@ -36,7 +37,7 @@ class TVSportsDB:
                     return json.loads(raw) if raw else None
             except urllib.error.HTTPError as ex:
                 if ex.code == 401 and auth and n == 0:
-                    self.token = None
+                    self.logins.pop((self.url, self.email), None)
                     continue
                 if ex.code == 429 and n + 1 < tries:
                     time.sleep(min(int(ex.headers.get('Retry-After') or 5), 60))
@@ -45,15 +46,17 @@ class TVSportsDB:
         raise ApiError(0, 'no answer')
 
     def login(self):
-        if self.token and time.time() - self.token_at < 1200:
-            return self.token
+        """One login serves every client in the process: tvsportsdb allows five logins a minute."""
+        token, at = self.logins.get((self.url, self.email), (None, 0))
+        if token and time.time() - at < 1200:
+            return token
         if not (self.email and self.password):
             raise ApiError(0, 'no login configured (TVSPORTSDB_EMAIL, TVSPORTSDB_PASSWORD)')
         r = self.call('POST', '/auth/login', {'email': self.email, 'password': self.password}, tries=1)
         if not r.get('access_token'):
             raise ApiError(0, 'login needs a second factor; the agent account must not use 2FA')
-        self.token, self.token_at = r['access_token'], time.time()
-        return self.token
+        self.logins[(self.url, self.email)] = r['access_token'], time.time()
+        return r['access_token']
 
     def shows(self):
         return self.call('GET', '/shows?limit=500')['items']

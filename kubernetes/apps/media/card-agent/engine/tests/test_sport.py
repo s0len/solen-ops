@@ -131,6 +131,14 @@ class Art(unittest.TestCase):
             self.assertIn(('PUT', '/shows/formula-1-2027/seasons/3', {'url_poster': 'u', 'version': 12}), calls)
             self.assertEqual(sum(p.endswith('/unlock-fields') for _, p, _ in calls), unlocks)
 
+    def test_clients_share_one_login(self):
+        logins = []
+        for _ in range(3):
+            db = tvsdb.TVSportsDB('http://shared', 'a', 'b')
+            db.call = lambda m, p, *a, **k: logins.append(p) or {'access_token': 't'}
+            self.assertEqual(db.login(), 't')
+        self.assertEqual(logins, ['/auth/login'])
+
     def test_episode_upload_stays_locked(self):
         db, calls = tvsdb.TVSportsDB('http://x', 'a', 'b'), []
         db.call = lambda m, p, *a, **k: calls.append(p) or {'url': 'u'}
