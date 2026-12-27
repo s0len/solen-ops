@@ -171,6 +171,27 @@ class EventArt(unittest.TestCase):
             w.image = lambda url: url
             self.assertEqual(w.event_art('ufc-2026', {'title': 'UFC 11 A vs B'}, {}), 'two')
             self.assertIsNone(w.event_art('ufc-2026', {'title': 'UFC 11 A vs C'}, {}))
+            w.calendar = lambda cfg, year: [{'strEvent': 'Contender Series Week 1', 'strThumb': 'words'}]
+            self.assertIsNone(w.event_art('ufc-2026', {'title': 'Contender Series Week 1'}, {'titles': r'\bvs\b'}))
+
+
+class TwoFighters(unittest.TestCase):
+    def pick(self, *boxes):
+        src = (ENGINE / 'sport/render_job.py').read_text()
+        ns = {}
+        exec(src[src.index('def two_faces'):src.index('def event_stills')], ns)
+        im = mock.Mock(width=960, height=540)
+        with mock.patch.dict(sys.modules, {'numpy': mock.Mock(), 'cardlib': mock.Mock(faces=lambda g: boxes)}):
+            return ns['two_faces'](im)
+
+    def test_the_two_headliners_are_the_largest_faces_left_one_first(self):
+        got = self.pick((600, 50, 140, 140), (100, 90, 60, 60), (330, 40, 150, 150), (800, 90, 62, 62))
+        self.assertEqual([round(f[0]) for f in got], [330, 600])
+
+    def test_one_face_or_two_overlapping_hits_are_not_a_pair(self):
+        self.assertIsNone(self.pick((300, 40, 150, 150)))
+        self.assertIsNone(self.pick((300, 40, 150, 150), (320, 60, 140, 140)))
+        self.assertIsNone(self.pick((300, 40, 150, 150), (700, 60, 60, 60)))
 
 
 class Flow(unittest.TestCase):

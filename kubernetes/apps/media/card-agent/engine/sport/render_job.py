@@ -65,20 +65,49 @@ def save_poster(img, out, max_kb=1500):
     return q, buf.tell()
 
 
+def two_faces(im):
+    """The two largest faces when they are about the same size and stand apart, left one first."""
+    import numpy as np
+    from cardlib import faces
+    w = 960
+    found = faces(np.asarray(im.convert('L').resize((w, round(im.height * w / im.width)))))
+    f = sorted(([v * im.width / w for v in b[:4]] for b in found), key=lambda b: -b[2])[:2]
+    if len(f) < 2 or f[1][2] < f[0][2] * .6 or f[1][2] < im.width * .05:
+        return None
+    f.sort()
+    return f if f[1][0] - f[0][0] > f[0][2] else None
+
+
 def event_stills(path, jd):
-    """The official picture of the event: its two sides next to each other, since its own title fills the middle, then the whole."""
+    """The official picture of the event as two fighters side by side: cut around the two largest faces when they are
+    found, then the two outer sides, since the picture's own title fills the middle, then the whole."""
     from PIL import Image
     im = Image.open(path).convert('RGB')
     w, h = im.size
+    pairs, f = [], two_faces(im)
+    if f:
+        mid = (f[0][0] + f[0][2] + f[1][0]) / 2
+        for zoom in (2.3, 1.8):
+            pair = []
+            for i, (x, y, fw, fh) in enumerate(f):
+                cw = min(fw * zoom, w, h * 832 / 740)
+                ch = cw * 740 / 832
+                x0 = x + fw / 2 - cw * (.44 if i == 0 else .56)
+                x0 = min(x0, max(mid + fw * .15 - cw, 0)) if i == 0 else max(x0, min(mid - fw * .15, w - cw))
+                x0, y0 = min(max(x0, 0), w - cw), min(max(y + fh / 2 - ch * .46, 0), h - ch)
+                pair.append((x0, y0, x0 + cw, y0 + ch))
+            pairs.append(pair)
+    for top, part in ((.04, .37), (.16, .37), (.04, .46)):
+        cw, ch = w * part, w * part * 740 / 832
+        y = min(h * top, max(0, h - ch))
+        pairs.append([(0, y, cw, y + ch), (w - cw, y, w, y + ch)])
     out = []
-    for i, (top, part) in enumerate(((.04, .37), (.16, .37), (.04, .46))):
-        cw, ch = int(w * part), int(w * part * 370 / 416)
-        y = min(int(h * top), max(0, h - ch))
+    for pair in pairs:
         both = Image.new('RGB', (1664, 740))
-        for x, box in ((0, (0, y, cw, y + ch)), (832, (w - cw, y, w, y + ch))):
-            both.paste(im.crop(box).resize((832, 740), Image.LANCZOS), (x, 0))
+        for x, box in zip((0, 832), pair):
+            both.paste(im.crop(tuple(int(v) for v in box)).resize((832, 740), Image.LANCZOS), (x, 0))
         out.append(both)
-    out.append(im)
+    out = out[:3] + [im]
     for i, x in enumerate(out):
         out[i] = jd / f'event_{i}.png'
         x.save(out[i])
