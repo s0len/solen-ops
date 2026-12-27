@@ -26,6 +26,8 @@ pod, PVC, Hermes login, memory and review prompt.
   Show posters are never replaced this way.
 - `sport-engine/dates.json` (`{"<episode id>": ["<stored date>", "<right date>"]}`) corrects dates that tvsportsdb has wrong
   until its sync is fixed. An entry stops counting once the stored date changes.
+- `sport-engine/plex-old.json` lists pictures that were uploaded and locked inside Plex before the agent existed (Formula E and
+  Champions League 2025-26). They give way to the new card. Any other picture chosen by hand in Plex stays.
 - `sport-engine/never-make.json` (`{"<episode id>": "<title>"}`) lists tvsportsdb rows that will be removed. They get no
   card. An upload locks its row, and the tvsportsdb sync never renumbers or removes a season with a locked row.
 

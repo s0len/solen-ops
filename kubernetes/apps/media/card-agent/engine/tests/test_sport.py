@@ -362,6 +362,24 @@ class Flow(unittest.TestCase):
         self.assertEqual(plex.picture('x-2026', 'S04E00'), md5(b'/e'))
         self.assertEqual(plex.picture('x-2026', 'SHOW', 'show'), md5(b'/show'))
 
+    def test_only_a_listed_old_picture_in_plex_gives_way(self):
+        md5 = worker.hashlib.md5(b'new').hexdigest()
+        plex, calls = worker.Plex(), []
+        plex.lists = {4: {'tvsportsdb-episode-x-2026-1-2': {'ratingKey': '7'}}}
+        posters = '<M><P selected="1" ratingKey="upload://a" key="/a"/><P selected="0" ratingKey="metadata://n" key="/n"/></M>'
+
+        def req(method, path):
+            calls.append((method, path))
+            return {'/library/metadata/7/posters': posters.encode(), '/n': b'new', '/library/metadata/7': b'<M librarySectionID="9"/>'}.get(path, b'')
+        plex.req = req
+        with mock.patch.object(worker, 'side_file', return_value=['upload://other']):
+            self.assertFalse(plex.replace_old('x-2026', 'S01E02', 'episode', md5))
+        self.assertEqual([c for c in calls if c[0] == 'PUT'], [])
+        with mock.patch.object(worker, 'side_file', return_value=['upload://a']):
+            self.assertFalse(plex.replace_old('x-2026', 'S01E02', 'episode', 'another'))
+            self.assertTrue(plex.replace_old('x-2026', 'S01E02', 'episode', md5))
+        self.assertEqual([c[1] for c in calls if c[0] == 'PUT'], ['/library/metadata/7/poster?url=metadata%3A%2F%2Fn', '/library/sections/9/all?type=4&id=7&thumb.locked=0'])
+
     def test_the_last_check_before_an_upload_does_not_trust_the_cached_show(self):
         db = mock.Mock()
         db.show.return_value = {'seasons': [{'id': 5, 'number': 1, 'title': 'Matchweek 1', 'url_poster': None, 'version': 1}]}

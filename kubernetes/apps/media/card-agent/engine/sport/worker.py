@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
@@ -163,6 +163,28 @@ class Plex:
             found = ET.fromstring(self.req('GET', f'/library/sections/{key}/all?type={kind}'))
             self.lists[kind] = {(v.get('guid') or '').rsplit('/', 1)[-1]: v for v in found}
         return self.lists[kind]
+
+    def replace_old(self, slug, code, kind, md5):
+        """Plex keeps a picture that was uploaded and locked there. Only those in plex-old.json give way to the new one."""
+        old = side_file('plex-old.json')
+        if not old:
+            return False
+        s, e = (int(x) for x in code[1:].split('E'))
+        row = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}') if kind == 'season' else self.rows(4).get(f'tvsportsdb-episode-{slug}-{s}-{e}')
+        if row is None:
+            return False
+        item = f"/library/metadata/{row.get('ratingKey')}"
+        offers = list(ET.fromstring(self.req('GET', item + '/posters')))
+        if not any(x.get('selected') == '1' and x.get('ratingKey') in old for x in offers):
+            return False
+        for x in offers:
+            name = x.get('ratingKey') or ''
+            if name.startswith('metadata://') and hashlib.md5(self.req('GET', x.get('key'))).hexdigest() == md5:
+                self.req('PUT', f"{item}/poster?url={quote(name, safe='')}")
+                section = ET.fromstring(self.req('GET', item)).get('librarySectionID')
+                self.req('PUT', f"/library/sections/{section}/all?type={3 if kind == 'season' else 4}&id={row.get('ratingKey')}&thumb.locked=0")
+                return True
+        return False
 
     def picture(self, slug, code, kind='episode'):
         """md5 of the picture Plex shows. Plex keeps the uploaded bytes as they are."""
@@ -665,7 +687,8 @@ def refresh_plex():
             for k, v in items:
                 if not v.get('md5'):
                     v['md5'] = hashlib.md5(Path(v['file']).read_bytes()).hexdigest()
-                if plex.picture(slug, v['code'], k.split(':')[0]) == v['md5']:
+                kind = k.split(':')[0]
+                if plex.picture(slug, v['code'], kind) == v['md5'] or kind != 'show' and plex.replace_old(slug, v['code'], kind, v['md5']):
                     v['plex'] = 'shown'
             left = [v for _, v in items if v['plex'] != 'shown']
             if not left:
