@@ -47,8 +47,8 @@ means the quota is out; the line says when it is back.
 ## How an image is uploaded
 
 As the web editor does it: `POST /media/upload` with the numeric row id, then `PUT url_poster` on the row. Only the PUT
-writes a revision (so it can be reverted) and locks the field against the sync. The lock stays on episodes. On seasons it
-is removed again, because a locked season is never pruned when a calendar changes, and the sync sets no season posters.
+writes a revision (so it can be reverted) and locks the field against the sync. The lock stays on shows and episodes: the sync
+puts its own poster on an unlocked show. On seasons it is removed again, because a locked season is never pruned when a calendar changes, and the sync sets no season posters.
 
 API keys on tvsportsdb only raise the rate limit and give no role, so the agent logs in as its own editor user
 (`HERMES_USER`, `HERMES_PASS` in the 1Password item `tvsportsdb`, no 2FA). Afterwards it refreshes the season in Plex with `force=1`: refreshing only the episode keeps the old picture. Plex ignores a second refresh of the same season within about a minute, so the worker compares the picture in Plex with the uploaded one and asks again until they match (`plex: shown` in the state).

@@ -137,6 +137,13 @@ class Art(unittest.TestCase):
         db.set_image('episode', 7, 's-2026', 3, 4, b'x', 'f.jpg', 1)
         self.assertFalse(any('unlock' in p for p in calls))
 
+    def test_show_upload_stays_locked_so_the_sync_cannot_replace_it(self):
+        db, calls = tvsdb.TVSportsDB('http://x', 'a', 'b'), []
+        db.call = lambda m, p, *a, **k: calls.append(p) or {'url': 'u', 'locked_fields': []}
+        db.set_image('show', 7, 's-2026', None, None, b'x', 'f.jpg', 1)
+        self.assertIn('/shows/s-2026', calls)
+        self.assertFalse(any('unlock' in p for p in calls))
+
 
 class PosterStills(unittest.TestCase):
     def test_a_family_without_stills_never_opens_the_file(self):

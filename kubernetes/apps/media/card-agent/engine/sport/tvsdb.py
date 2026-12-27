@@ -95,8 +95,8 @@ class TVSportsDB:
         up = self.call('POST', '/media/upload', b''.join(parts),
                        {'Content-Type': f'multipart/form-data; boundary={boundary}'}, auth=True)
         p = self.path(slug, season, episode)
-        locked = self.call('GET', p + '/locked-fields', auth=True).get('locked_fields') or [] if kind != 'episode' else None
+        locked = self.call('GET', p + '/locked-fields', auth=True).get('locked_fields') or [] if kind == 'season' else None
         self.call('PUT', p, {'url_poster': up['url'], 'version': expect_version}, auth=True)
-        if kind != 'episode' and 'url_poster' not in locked:
+        if kind == 'season' and 'url_poster' not in locked:
             self.call('POST', p + '/unlock-fields', {'fields': ['url_poster']}, auth=True)
         return up['url']
