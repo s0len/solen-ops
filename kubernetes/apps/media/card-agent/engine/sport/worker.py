@@ -85,6 +85,12 @@ def plain(s):
     return ' '.join(re.findall(r'\w+', (s or '').casefold()))
 
 
+def same_title(file_title, row_title):
+    """File names carry '_' for a letter they could not hold, and short club names."""
+    a = plain(re.sub(r'\bParis SG\b', 'Paris Saint-Germain', file_title or ''))
+    return re.fullmatch(re.escape(a).replace('_', r'\w'), plain(row_title)) is not None
+
+
 def scan_library(root):
     out = []
     for show in sorted(p for p in Path(root).iterdir() if p.is_dir()):
@@ -377,8 +383,9 @@ class Cycle:
         row = next((x for x in rows if x['number'] == f['e']), None)
         base = {'show': f['show'], 'slug': f['slug'], 'family': f['recipe']['family'], 'code': item_code(f['s'], f['e']), 'title': f['title'],
                 'path': f['path']}
-        if not row or plain(row['title']) != plain(f['title']):
+        if not row or not same_title(f['title'], row['title']):
             raise RuntimeError(f"the file says {f['title']!r} but tvsportsdb has {row and row['title']!r} at {base['code']}")
+        f, base['title'] = {**f, 'title': row['title']}, row['title']
         key = f"episode:{row['id']}"
         stale = self.items.pop('file:' + f['path'], None)
         if stale and key not in self.items:

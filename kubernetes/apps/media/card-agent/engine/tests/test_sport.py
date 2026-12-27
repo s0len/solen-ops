@@ -575,6 +575,18 @@ class Flow(unittest.TestCase):
         self.assertTrue((worker.EXCHANGE / 'pending/formula-1-2026__S01E00').exists())
 
 
+class FileTitles(unittest.TestCase):
+    def test_a_lost_letter_and_a_short_club_name_still_match(self):
+        self.assertTrue(worker.same_title('Atl_tico Madrid vs Arsenal', 'Atlético Madrid vs Arsenal'))
+        self.assertTrue(worker.same_title('Paris SG vs Arsenal', 'Paris Saint-Germain vs Arsenal'))
+        self.assertTrue(worker.same_title('Liverpool vs Paris Saint-Germain', 'Liverpool vs Paris Saint-Germain'))
+
+    def test_another_event_does_not_match(self):
+        self.assertFalse(worker.same_title('Atl_tico Madrid vs Arsenal', 'Arsenal vs Atlético Madrid'))
+        self.assertFalse(worker.same_title('Practice', 'Free Practice 1'))
+        self.assertFalse(worker.same_title('Race', None))
+
+
 class RoundNamedAfterASession(unittest.TestCase):
     def test_the_second_race_keeps_its_place(self):
         rows = [{'id': 1, 'number': 12, 'title': 'Shanghai ePrix'}, {'id': 2, 'number': 13, 'title': 'Shanghai ePrix Free Practice 3'},
