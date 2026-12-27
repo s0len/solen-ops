@@ -83,7 +83,8 @@ the worker container:
 ## Where to look
 
 `/posters/_maker/sport-engine/agent/`: `status.json`, `held.json`, `waiting.json`, `recent.json`, `missing-assets.json`
-(badges and flags a hook lacks) and `uncovered.json` (shows with no recipe). `touch run-now` starts a cycle.
+(badges and flags a hook lacks) and `uncovered.json` (shows with no recipe, and files whose episode tvsportsdb has no
+row for: those wait quietly as `no_row` and are checked again every hour). `touch run-now` starts a cycle.
 A file `redo` there with lines like `snooker-uk-championship S2026E00` makes delivered or held pictures again; the new one
 replaces ours after review.
 

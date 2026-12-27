@@ -54,6 +54,7 @@ PLEX_WAIT = 300
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
 POSTER_DELAY_DAYS = int(E('SPORT_POSTER_DELAY_DAYS', '7'))
 MAX_ERRORS = int(E('SPORT_MAX_ERRORS', '3'))
+NO_ROW_RECHECK = int(E('SPORT_NO_ROW_RECHECK_SECONDS', '3600'))
 SETTLE = int(E('SPORT_FILE_SETTLE_SECONDS', '120'))
 OWN_ART = E('SPORT_OWN_ART_HOST', 'pub-fd61494d840c4273af7d86d7a8a10e0f.r2.dev')
 FILE_RE = re.compile(r'(?P<show>.+) - S(?P<s>\d+)E(?P<e>\d+) - (?P<title>.+)\.(?:mkv|mp4|ts|avi)$')
@@ -313,6 +314,8 @@ class Cycle:
         cur = self.items.get(key, {})
         if cur.get('status') == 'held':
             return recipe['published'] > cur.get('held_at', 0) or (key.startswith('file:') and time.time() - cur.get('held_at', 0) > 86400)
+        if cur.get('status') == 'no_row':
+            return recipe['published'] > cur.get('checked', 0) or time.time() - cur.get('checked', 0) > NO_ROW_RECHECK
         if cur.get('status') == 'existing' and cur.get('url_kept') in self.old_art:
             return True
         return cur.get('status') not in FINAL
@@ -324,7 +327,7 @@ class Cycle:
             return
         for k, v in list(self.items.items()):
             path = k[5:] if k.startswith('file:') else v.get('path')
-            if v['status'] in ('held', 'error') and path and path not in here:
+            if v['status'] in ('held', 'error', 'no_row') and path and path not in here:
                 log('forgotten, the file is gone:', v.get('code'), path)
                 del self.items[k]
 
@@ -403,7 +406,12 @@ class Cycle:
         row = next((x for x in rows if x['number'] == f['e']), None)
         base = {'show': f['show'], 'slug': f['slug'], 'family': f['recipe']['family'], 'code': item_code(f['s'], f['e']), 'title': f['title'],
                 'path': f['path']}
-        if not row or not same_title(f['title'], row['title']):
+        if not row:
+            key = paths.get(f['path']) or 'file:' + f['path']
+            self.mark(key, 'no_row', **base, reason=f"tvsportsdb has no row at {base['code']}", checked=time.time())
+            self.items[key].pop('errors', None)
+            return None
+        if not same_title(f['title'], row['title']):
             raise RuntimeError(f"the file says {f['title']!r} but tvsportsdb has {row and row['title']!r} at {base['code']}")
         f, base['title'] = {**f, 'title': row['title']}, row['title']
         key = f"episode:{row['id']}"
@@ -844,7 +852,8 @@ def publish_status(cycle=None):
     write_json(d / 'recent.json', sorted(rows(state, 'delivered', 'shadow'), key=lambda r: r['since'])[-200:])
     write_json(d / 'missing-assets.json', sorted({m for v in state['items'].values() for m in v.get('missing') or []}))
     if cycle:
-        write_json(d / 'uncovered.json', {'not_in_tvsportsdb': sorted(cycle.unknown), 'no_recipe': sorted(cycle.no_recipe)})
+        write_json(d / 'uncovered.json', {'not_in_tvsportsdb': sorted(cycle.unknown), 'no_recipe': sorted(cycle.no_recipe),
+                                          'no_tvsportsdb_row': [f"{r['show']} {r['code']} {r['title']}" for r in rows(state, 'no_row')]})
 
 
 def label(v):

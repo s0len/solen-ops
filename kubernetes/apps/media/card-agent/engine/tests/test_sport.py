@@ -277,6 +277,27 @@ class Flow(unittest.TestCase):
         self.assertEqual((cur['status'], cur['url']), ('retry', 'https://x/own.jpg'))
         self.assertFalse(f.exists())
 
+    def test_a_file_without_a_tvsportsdb_row_waits_quietly_and_gets_its_card_once_the_row_exists(self):
+        extra = self.file.with_name('Formula 1 2026 - S01E09 - Gear Up.mkv')
+        extra.write_bytes(b'y')
+        os.utime(extra, (1, 1))
+        key = 'file:' + str(extra)
+        for _ in range(worker.MAX_ERRORS + 1):
+            worker.Cycle().run()
+        worker.publish_status()
+        self.assertEqual(worker.load_state()['items'][key]['status'], 'no_row')
+        self.assertNotIn(key, [r['key'] for r in worker.METRICS['held']])
+        self.db.episodes.return_value = [self.ep, {'id': 10, 'number': 9, 'title': 'Gear Up', 'url_poster': None, 'version': 1}]
+        worker.Cycle().run()
+        self.assertEqual(worker.load_state()['items'][key]['status'], 'no_row')
+        state = worker.load_state()
+        state['items'][key]['checked'] = 0
+        worker.write_json(worker.STATE, state)
+        worker.Cycle().run()
+        items = worker.load_state()['items']
+        self.assertNotIn(key, items)
+        self.assertIn('episode:10', items)
+
     def test_posters_go_before_old_files_and_after_new_ones(self):
         order = []
         with mock.patch.object(worker, 'log', lambda *a: order.append(a[1]) if a[0] == 'render' else None):
