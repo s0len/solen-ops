@@ -614,6 +614,19 @@ class PlexStandIn(unittest.TestCase):
         self.assertEqual(p.picture('ufc-2026', 'S06E01'), '9dd4e461268c8034f5c8564e155c67a6')
 
 
+class GoneFiles(unittest.TestCase):
+    def test_only_stopped_items_without_a_file_are_forgotten(self):
+        c = worker.Cycle.__new__(worker.Cycle)
+        items = {'file:/a': {'status': 'held'}, 'file:/b': {'status': 'error'}, 'episode:1': {'status': 'held', 'path': '/a'},
+                 'episode:2': {'status': 'delivered', 'path': '/a'}, 'episode:3': {'status': 'held', 'path': '/b'}, 'season:4': {'status': 'held'}}
+        c.files, c.items = [], dict(items)
+        c.forget_gone()
+        self.assertEqual(c.items, items)
+        c.files = [{'path': '/b'}]
+        c.forget_gone()
+        self.assertEqual(set(c.items), {'file:/b', 'episode:2', 'episode:3', 'season:4'})
+
+
 class RoundNamedAfterASession(unittest.TestCase):
     def test_the_second_race_keeps_its_place(self):
         rows = [{'id': 1, 'number': 12, 'title': 'Shanghai ePrix'}, {'id': 2, 'number': 13, 'title': 'Shanghai ePrix Free Practice 3'},

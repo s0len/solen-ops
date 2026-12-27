@@ -317,7 +317,19 @@ class Cycle:
             return True
         return cur.get('status') not in FINAL
 
+    def forget_gone(self):
+        """A stopped item whose file was moved, renamed or removed is nobody's problem any more."""
+        here = {f['path'] for f in self.files}
+        if not here:
+            return
+        for k, v in list(self.items.items()):
+            path = k[5:] if k.startswith('file:') else v.get('path')
+            if v['status'] in ('held', 'error') and path and path not in here:
+                log('forgotten, the file is gone:', v.get('code'), path)
+                del self.items[k]
+
     def run(self):
+        self.forget_gone()
         by_title = {s['title']: s for s in self.db.shows()}
         self.by_title = by_title
         todo = []
