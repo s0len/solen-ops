@@ -579,6 +579,7 @@ class FileTitles(unittest.TestCase):
     def test_a_lost_letter_and_a_short_club_name_still_match(self):
         self.assertTrue(worker.same_title('Atl_tico Madrid vs Arsenal', 'Atlético Madrid vs Arsenal'))
         self.assertTrue(worker.same_title('Paris SG vs Arsenal', 'Paris Saint-Germain vs Arsenal'))
+        self.assertTrue(worker.same_title('Bod_Glimt vs Sporting CP', 'Bodø/Glimt vs Sporting CP'))
         self.assertTrue(worker.same_title('Liverpool vs Paris Saint-Germain', 'Liverpool vs Paris Saint-Germain'))
 
     def test_another_event_does_not_match(self):
