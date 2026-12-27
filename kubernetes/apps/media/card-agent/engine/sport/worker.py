@@ -115,6 +115,10 @@ def item_code(s, e):
     return f'S{s:02d}E{e:02d}'
 
 
+class Moved(RuntimeError):
+    """The tvsportsdb row became another event after the picture was made: it is made again."""
+
+
 def side_file(name):
     f = HOME / name
     return json.loads(f.read_text()) if f.exists() else {}
@@ -227,6 +231,17 @@ class Cycle:
         keep = {k: cur[k] for k in ('retries', 'errors', 'offset', 'why', 'url') if k in cur}
         self.items[key] = {**keep, **kw, 'status': status, 'since': cur.get('since') if cur.get('status') == status else iso()}
 
+    def other_event(self, key, f):
+        """True when a delivered card's row now belongs to another event: "Main Card" says nothing about which one."""
+        cur = self.items.get(key, {})
+        if cur.get('status') != 'delivered':
+            return False
+        season = next((s for s in self.show(f['slug'])['seasons'] if s['number'] == f['s']), None)
+        if not season:
+            return False
+        cur.setdefault('event', season['title'])
+        return tribute.tokens(cur['event']) != tribute.tokens(season['title'])
+
     def todo(self, key, recipe):
         cur = self.items.get(key, {})
         if cur.get('status') == 'held':
@@ -253,7 +268,7 @@ class Cycle:
                 continue
             f.update(slug=row['slug'], recipe=recipe)
             key = paths.get(f['path'])
-            if time.time() - f['mtime'] >= SETTLE and self.todo(key or 'file:' + f['path'], recipe):
+            if time.time() - f['mtime'] >= SETTLE and (self.todo(key or 'file:' + f['path'], recipe) or self.other_event(key, f)):
                 todo.append(f)
         retry = [f for f in todo if self.items.get(paths.get(f['path']), {}).get('status') == 'retry']
         for f in retry + [f for f in todo if f not in retry]:
@@ -308,8 +323,9 @@ class Cycle:
         paths[f['path']] = key
         if self.never.get(str(row['id'])) == row['title']:
             return self.mark(key, 'skipped', **base, reason='this tvsportsdb row is going to be removed')
-        if not self.todo(key, f['recipe']):
+        if not self.todo(key, f['recipe']) and not self.other_event(key, f):
             return
+        base['event'] = season['title']
         cur = self.items.get(key, {})
         if row.get('url_poster') not in self.old_art and not replaceable(row.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=row['url_poster'])
@@ -459,10 +475,13 @@ def upload(db, meta, src):
     s, e = int(meta['code'][1:].split('E')[0]), int(meta['code'].split('E')[1])
     if meta['kind'] == 'card':
         row = next((x for x in db.episodes(meta['slug'], s) if x['id'] == meta['episode_id']), None)
+        season = next((x for x in db.show(meta['slug'])['seasons'] if x['number'] == s), None)
+        if not season or plain(season['title']) != plain(meta['season']):
+            raise Moved('the season became another event while the job waited')
     else:
         row = next((x for x in db.show(meta['slug'])['seasons'] if x['id'] == meta['season_id']), None)
     if not row or plain(row['title']) != plain(meta['title']):
-        raise RuntimeError('the row was renumbered while the job waited')
+        raise Moved('the row was renumbered while the job waited')
     kind = 'episode' if meta['kind'] == 'card' else 'season'
     num = (s, row['number']) if kind == 'episode' else (row['number'], None)
     return row, lambda: db.set_image(kind, row['id'], meta['slug'], *num, Path(src).read_bytes(), meta['job'] + '.jpg', row['version'])
@@ -495,6 +514,10 @@ def deliver(state, meta, src, approved=False):
     return {'status': 'delivered', 'url': url, 'plex': 'todo', 'md5': hashlib.md5(Path(src).read_bytes()).hexdigest()}
 
 
+def again(cur):
+    return {**{k: cur[k] for k in ('show', 'slug', 'family', 'code', 'title', 'path', 'url') if k in cur}, 'status': 'retry', 'since': iso()}
+
+
 def decisions():
     ddir = EXCHANGE / 'decisions'
     files = sorted(ddir.glob('*.json')) if ddir.is_dir() else []
@@ -504,6 +527,12 @@ def decisions():
     for f in files:
         try:
             apply_decision(state, json.loads(f.read_text()))
+        except Moved as ex:
+            pdir = EXCHANGE / 'pending' / f.stem
+            meta = json.loads((pdir / 'meta.json').read_text())
+            log('made again:', f.stem, ex)
+            state['items'][meta['key']] = {**again(state['items'].get(meta['key'], {})), 'why': str(ex)}
+            shutil.rmtree(pdir)
         except Exception as ex:
             log('decision not applied, tried again next minute:', f.name, ex)
             METRICS['cycle_errors'] += 1
@@ -524,6 +553,8 @@ def apply_decision(state, d):
     base = {k: meta[k] for k in ('show', 'slug', 'family', 'code', 'title')}
     if meta.get('path'):
         base['path'] = meta['path']
+    if meta['kind'] == 'card':
+        base['event'] = meta['season']
     if meta['kind'] == 'poster':
         base['tributed'] = bool(meta.get('tribute'))
     if meta.get('missing'):
@@ -559,6 +590,11 @@ def promote():
             try:
                 v.update(deliver(state, v['meta'], v['file']), since=iso())
                 v.pop('meta', None)
+            except Moved as ex:
+                log('made again:', v['code'], ex)
+                fresh = again(v)
+                v.clear()
+                v.update(fresh)
             except Exception as ex:
                 log('promotion failed', v['code'], ex)
                 METRICS['cycle_errors'] += 1

@@ -210,6 +210,24 @@ class Flow(unittest.TestCase):
         self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'delivered')
         self.assertEqual((worker.HOME / 'replaced/formula-1-2026/S01E02-a.jpg').read_bytes(), b'old')
 
+    def test_a_card_is_made_again_when_its_season_becomes_another_event(self):
+        with mock.patch.object(worker, 'LIVE', {'all'}):
+            worker.Cycle().run()
+            self.db.set_image.return_value = self.ep['url_poster'] = 'https://x/new.jpg'
+            self.ep['url_poster'] = None
+            self.decide('formula-1-2026__S01E02', action='pick', pick=1)
+            self.ep['url_poster'] = 'https://x/new.jpg'
+            worker.Cycle().run()
+            self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'delivered')
+            self.season['title'] = 'Chinese Grand Prix'
+            worker.Cycle().run()
+            self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'pending')
+            self.season['title'] = 'Japanese Grand Prix'
+            self.decide('formula-1-2026__S01E02', action='pick', pick=1)
+        self.assertEqual(self.db.set_image.call_count, 1)
+        self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'retry')
+        self.assertFalse((worker.EXCHANGE / 'pending/formula-1-2026__S01E02').exists())
+
     def test_a_wrong_stored_date_is_corrected(self):
         self.ep['originally_available'] = '2026-09-10'
         f = worker.HOME / 'dates.json'
