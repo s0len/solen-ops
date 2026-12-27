@@ -38,7 +38,7 @@ def card(spec):
     agent = {'channel_logo': cfg.get('channel_logo', 'off'), 'candidates': rule.get('candidates', cfg.get('candidates', 3)),
              'frames': {**FRAMES, **(cfg.get('frames') or {}), **{k: rule[k] for k in ('n', 'lo', 'hi') if k in rule}}}
     jd = job.build(rd, show, ep, spec['work'])
-    if cfg.get('stills', True) and rule.get('stills', True):
+    if cfg.get('stills', True) and rule.get('stills', True) and not ep.get('nofile'):
         msg = job.extract(jd, ep, agent)
         if not (jd / 'frames' / ep['code'] / 'scores.json').exists():
             raise RuntimeError(f'no stills: {msg}')

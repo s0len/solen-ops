@@ -322,6 +322,7 @@ class Flow(unittest.TestCase):
         with mock.patch.object(worker, 'MAX_PENDING', 99), mock.patch.object(worker, 'MAX_JOBS', 99):
             worker.Cycle().run()
         got = {k: v['status'] for k, v in worker.load_state()['items'].items()}
+        got.pop('episode:9')
         self.assertEqual(got, {f'season:{slugs[0]}/1': 'pending', f'season:{slugs[2]}/1': 'waiting', f'season:masters/{year}': 'waiting'})
 
     def test_only_listed_old_art_is_replaced_and_a_copy_is_kept(self):
@@ -594,6 +595,107 @@ class Flow(unittest.TestCase):
         self.season['title'] = 'Chinese Grand Prix'
         worker.Cycle().run()
         self.assertTrue((worker.EXCHANGE / 'pending/formula-1-2026__S01E00').exists())
+
+
+class NoFile(unittest.TestCase):
+    """Cards for episodes without a video file."""
+    def setUp(self):
+        Flow.setUp(self)
+        self.file.unlink()
+        self.recipe(stills=False)
+        self.ep.update(id=26, title='A vs B', originally_available='2026-03-08')
+        year = worker.dt.date.today().year
+        self.slug = f'cup-{year}'
+        self.db.shows.return_value = [{'title': 'Cup', 'slug': self.slug}]
+        self.db.show.return_value = {'slug': self.slug, 'title': 'Cup', 'seasons': [self.season]}
+        self.db.set_image.side_effect = lambda *a: f'https://x/{self.db.set_image.call_count}.jpg'
+        p = mock.patch.object(worker, 'LIVE', {'all'})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def recipe(self, **cfg):
+        f = worker.HOME / 'recipes/formula-1/sport.json'
+        f.write_text(json.dumps({'family': 'formula-1', 'match': [r'.+'], 'posters': False, **cfg}))
+
+    def cycle(self, wait=False):
+        state = worker.load_state()
+        state.pop('no_file_idle', None)
+        if wait:
+            state.pop('no_file_seen', None)
+        worker.write_json(worker.STATE, state)
+        worker.Cycle().run()
+        return worker.load_state()['items']
+
+    def test_it_is_uploaded_at_once_and_only_once(self):
+        cur = self.cycle()['episode:26']
+        self.assertEqual((cur['status'], cur['nofile'], cur['url']), ('delivered', True, 'https://x/1.jpg'))
+        self.ep['url_poster'] = cur['url']
+        self.cycle(wait=True)
+        self.assertEqual(self.db.set_image.call_count, 1)
+
+    def test_a_sample_goes_to_the_reviewer(self):
+        self.ep['id'] = worker.NOFILE_SAMPLE
+        key = f'episode:{worker.NOFILE_SAMPLE}'
+        self.assertEqual(self.cycle()[key]['status'], 'pending')
+        meta = json.loads(next((worker.EXCHANGE / 'pending').glob('*/meta.json')).read_text())
+        self.assertIn('WITHOUT A VIDEO FILE', meta['notes'])
+        self.db.set_image.assert_not_called()
+        (worker.EXCHANGE / 'decisions' / f"{meta['job']}.json").write_text(json.dumps({'job': meta['job'], 'action': 'pick', 'pick': 1}))
+        worker.decisions()
+        cur = worker.load_state()['items'][key]
+        self.assertEqual((cur['status'], cur['nofile'], cur['date']), ('delivered', True, '2026-03-08'))
+
+    def test_undecided_paused_and_kept_art_get_no_card(self):
+        for title in ('TBD at TBD', 'Winner of 1 vs B', 'R9 - Match 12'):
+            self.ep['title'] = title
+            self.assertEqual(self.cycle(wait=True), {})
+        self.ep['title'] = 'A vs B'
+        for skip in (self.slug, f'{self.slug}/1'):
+            (worker.HOME / 'no-file-skip.json').write_text(json.dumps([skip]))
+            self.assertEqual(self.cycle(wait=True), {})
+        (worker.HOME / 'no-file-skip.json').unlink()
+        self.ep['url_poster'] = 'https://example.org/someones.jpg'
+        self.assertEqual(self.cycle(wait=True), {})
+        (worker.HOME / 'old-art.json').write_text(json.dumps([self.ep['url_poster']]))
+        self.assertEqual(self.cycle(wait=True), {})
+        self.db.set_image.assert_not_called()
+
+    def test_another_match_on_the_row_gives_a_new_card(self):
+        self.ep['url_poster'] = self.cycle()['episode:26']['url']
+        self.ep['title'] = 'C vs D'
+        self.assertEqual(self.cycle()['episode:26']['title'], 'A vs B')
+        cur = self.cycle(wait=True)['episode:26']
+        self.assertEqual((cur['title'], cur['url']), ('C vs D', 'https://x/2.jpg'))
+
+    def test_a_failed_upload_is_tried_again_in_the_next_cycle(self):
+        self.db.set_image.side_effect = worker.Transient('busy')
+        self.assertNotIn('episode:26', self.cycle())
+        self.db.set_image.side_effect = lambda *a: 'https://x/1.jpg'
+        self.assertEqual(self.cycle()['episode:26']['status'], 'delivered')
+
+    def test_the_file_coming_later(self):
+        path = worker.LIBRARY / 'Cup/01 Round/Cup - S01E02 - A vs B.mkv'
+        for stills, status in ((False, 'delivered'), (True, 'pending')):
+            worker.STATE.unlink(missing_ok=True)
+            self.recipe(stills=stills)
+            self.ep['url_poster'] = None
+            self.ep['url_poster'] = self.cycle()['episode:26']['url']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x')
+            os.utime(path, (1, 1))
+            cur = self.cycle()['episode:26']
+            self.assertEqual((cur['status'], cur['path'], cur.get('nofile')), (status, str(path), None))
+            path.unlink()
+
+    def test_the_going_season_comes_before_the_next_one_and_ended_ones_are_left(self):
+        y = worker.dt.date.today().year
+        day = {f'cup-{y - 1}': f'{y - 1}-01-01', f'cup-{y}': f'{y}-01-01', f'cup-{y + 1}': f'{y + 1}-01-01', f'ace-{y + 1}': f'{y + 1}-01-01'}
+        self.db.shows.return_value = [{'title': s, 'slug': s} for s in day]
+        self.db.show.side_effect = lambda slug: {'slug': slug, 'title': slug, 'seasons': [{**self.season, 'id': slug}]}
+        self.db.episodes.side_effect = lambda slug, n: [{**self.ep, 'originally_available': day[slug]}]
+        c = worker.Cycle()
+        c.by_title, c.no_file_skip = {s['title']: s for s in self.db.shows()}, set()
+        self.assertEqual([show['slug'] for show, _ in c.running()], [f'cup-{y}', f'ace-{y + 1}', f'cup-{y + 1}'])
 
 
 class FileTitles(unittest.TestCase):

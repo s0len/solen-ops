@@ -49,6 +49,10 @@ BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '10'))
 MANUAL_JOBS = int(E('SPORT_MANUAL_JOBS_PER_CYCLE', '24'))
 MANUAL_PENDING = int(E('SPORT_MANUAL_PENDING', '80'))
 RENDERERS = int(E('SPORT_RENDERERS', '3'))
+NOFILE_PER_CYCLE = int(E('SPORT_NOFILE_PER_CYCLE', '40'))
+NOFILE_SAMPLE = int(E('SPORT_NOFILE_SAMPLE', '25'))
+NOFILE_RECHECK = int(E('SPORT_NOFILE_RECHECK_SECONDS', '43200'))
+NOFILE_IDLE = int(E('SPORT_NOFILE_IDLE_SECONDS', '3600'))
 NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
 PLEX_WAIT = 300
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
@@ -58,7 +62,10 @@ NO_ROW_RECHECK = int(E('SPORT_NO_ROW_RECHECK_SECONDS', '3600'))
 SETTLE = int(E('SPORT_FILE_SETTLE_SECONDS', '120'))
 OWN_ART = E('SPORT_OWN_ART_HOST', 'pub-fd61494d840c4273af7d86d7a8a10e0f.r2.dev')
 FILE_RE = re.compile(r'(?P<show>.+) - S(?P<s>\d+)E(?P<e>\d+) - (?P<title>.+)\.(?:mkv|mp4|ts|avi)$')
+UNDECIDED = re.compile(r'\bTB[ACD]\b|\b(winner|loser)s? |\bMatch \d+$', re.I)
 JOB_RE = re.compile(r'[a-z0-9-]+__S\d+E\d+')
+NOFILE_NOTES = (' THIS CARD WAS MADE WITHOUT A VIDEO FILE, so there is no still and the rules about stills do not apply: the picture is the waving flag of '
+                'the host country, the two club badges or the logo of the sport. Judge the text, the flag or badges and the layout.')
 FINAL = ('delivered', 'existing', 'shadow', 'pending', 'held')
 METRICS = {'last_cycle': 0.0, 'last_tick': time.time(), 'cycle_errors': 0, 'delivered_total': 0}
 
@@ -320,6 +327,11 @@ class Cycle:
             return True
         return cur.get('status') not in FINAL
 
+    def due(self, key, f):
+        """A file has work left: nothing made yet, another event on its row, or a card that was made before the file came."""
+        cur = self.items.get(key, {})
+        return self.todo(key, f['recipe']) or self.other_event(key, f) or bool(cur.get('nofile')) and cur.get('status') != 'pending'
+
     def forget_gone(self):
         """A stopped item whose file was moved, renamed or removed is nobody's problem any more."""
         here = {f['path'] for f in self.files}
@@ -350,7 +362,7 @@ class Cycle:
                 continue
             f.update(slug=row['slug'], recipe=recipe)
             key = paths.get(f['path'])
-            if time.time() - f['mtime'] >= SETTLE and (self.todo(key or 'file:' + f['path'], recipe) or self.other_event(key, f)):
+            if time.time() - f['mtime'] >= SETTLE and self.due(key or 'file:' + f['path'], f):
                 todo.append(f)
         retry = [f for f in todo if self.items.get(paths.get(f['path']), {}).get('status') == 'retry']
         todo = retry + [f for f in todo if f not in retry]
@@ -363,6 +375,8 @@ class Cycle:
                 self.state['poster_sweep'] = time.time()
         self.cards([f for f in todo if f not in fresh], paths, True)
         self.flush()
+        if not self.dry and not self.manual:
+            self.without_files()
         if not self.dry:
             write_json(STATE, self.state)
 
@@ -421,10 +435,14 @@ class Cycle:
         paths[f['path']] = key
         if self.never.get(str(row['id'])) == row['title']:
             return self.mark(key, 'skipped', **base, reason='this tvsportsdb row is going to be removed')
-        if not self.todo(key, f['recipe']) and not self.other_event(key, f):
+        if not self.due(key, f):
             return
         base['event'] = season['title']
         cur = self.items.get(key, {})
+        if cur.get('nofile') and cur['status'] == 'delivered' and f['recipe']['cfg'].get('stills', True) is False and not self.changed(cur, row, season):
+            cur.update(path=f['path'], plex='todo')
+            del cur['nofile']
+            return
         if row.get('url_poster') not in self.old_art and not replaceable(row.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=row['url_poster'])
         src = self.still_source(f)
@@ -434,6 +452,136 @@ class Cycle:
               'date': row.get('originally_available'), 'summary': row.get('summary'),
               'season': {k: v for k, v in season.items() if k != 'episodes'}}
         self.submit(key, base, f['recipe'], 'card', show, {'ep': ep}, {'episode_id': row['id'], 'season': season['title']})
+
+    @staticmethod
+    def changed(cur, row, season):
+        return (cur.get('title'), cur.get('date'), tribute.tokens(cur.get('event') or '')) != (
+            row['title'], row.get('originally_available'), tribute.tokens(season['title']))
+
+    def running(self):
+        """(show, season) of every season that is going on or still to come: per series the newest edition that has begun, and,
+        after all of those, the ones that have not begun yet."""
+        today = dt.date.today()
+        oldest, series, days = (today - dt.timedelta(days=60)).year, {}, self.state.setdefault('first_day', {})
+        for row in self.by_title.values():
+            name, year = slug_year(row['slug'])
+            if recipe_for(self.recipes, row['slug']) and row['title'] not in IGNORE and row['slug'] not in self.no_file_skip and (year is None or year >= oldest - 1):
+                series.setdefault(name, []).append((year, row['slug']))
+        now, later = [], []
+        for name, editions in sorted(series.items()):
+            begun = []
+            for year, slug in editions:
+                if year and (slug not in days or time.time() - days[slug]['at'] > 86400):
+                    first = next((s for s in sorted(self.show(slug)['seasons'], key=lambda s: s['number']) if s['number']), None)
+                    dates = [r['originally_available'][:10] for r in self.episodes(slug, first['number']) if r.get('originally_available')] if first else []
+                    days[slug] = {'day': min(dates, default=None), 'at': time.time()}
+                if year and (days[slug]['day'] or '9') <= today.isoformat():
+                    begun.append(year)
+            for year, slug in sorted(editions, key=lambda x: (x[0] or 0, x[1])):
+                if year and year < max(begun, default=0):
+                    continue
+                for s in sorted(self.show(slug)['seasons'], key=lambda s: s['number']):
+                    if (year or s['number'] >= oldest) and f"{slug}/{s['number']}" not in self.no_file_skip:
+                        (later if year and year not in begun else now).append((self.show(slug), s))
+        return now + later
+
+    def without_files(self):
+        """Cards for episodes nobody here has a video of. They hold only text, flags and badges, so they are delivered at once,
+        and every NOFILE_SAMPLE-th goes to the reviewer instead, inside the hourly quota for old work."""
+        again = {(v['slug'], int(v['code'][1:].split('E')[0])) for v in self.items.values() if v.get('nofile') and v['status'] in ('retry', 'error')}
+        idle = self.state.get('no_file_idle', 0)
+        if not again and time.time() - idle < NOFILE_IDLE and all(r['published'] < idle for r in self.recipes.values()):
+            return
+        self.backfill, self.no_file_skip = True, set(side_file('no-file-skip.json'))
+        here = {(f['slug'], f['s'], f['e']) for f in self.files if f.get('slug')}
+        seen, batch, work = self.state.setdefault('no_file_seen', {}), [], False
+        try:
+            for show, season in self.running():
+                recipe = recipe_for(self.recipes, show['slug'])
+                at = seen.get(str(season['id']), 0)
+                if at > recipe['published'] and time.time() - at < NOFILE_RECHECK and (show['slug'], season['number']) not in again:
+                    continue
+                left = False
+                for row in self.episodes(show['slug'], season['number']):
+                    if (show['slug'], season['number'], row['number']) in here:
+                        continue
+                    job = self.no_file_job(show, season, row, recipe)
+                    if not job:
+                        continue
+                    work = True
+                    if row['id'] % NOFILE_SAMPLE:
+                        if len(batch) >= NOFILE_PER_CYCLE:
+                            left = True
+                            break
+                        batch.append(job)
+                    elif self.full():
+                        left = True
+                    elif self.guard(job[0], job[1], lambda: self.submit(job[0], job[1], recipe, 'card', show, *job[2:4])) == 'later':
+                        left = True
+                if not left:
+                    seen[str(season['id'])] = time.time()
+                if len(batch) >= NOFILE_PER_CYCLE:
+                    break
+            if not work:
+                self.state['no_file_idle'] = time.time()
+        except Transient as ex:
+            log('cards without a file, try again later:', ex)
+        self.deliver_batch(batch)
+        for j in batch:
+            if self.items.get(j[0], {}).get('status') not in FINAL:
+                seen.pop(str(j[2]['ep']['season']['id']), None)
+
+    def no_file_job(self, show, season, row, recipe):
+        """(key, base, spec, extra, recipe, show), or None when there is nothing to make for this row."""
+        key, code = f"episode:{row['id']}", item_code(season['number'], row['number'])
+        cur = self.items.get(key, {})
+        if row.get('is_deleted') or not row.get('title') or UNDECIDED.search(row['title']) or self.never.get(str(row['id'])) == row['title']:
+            return None
+        if f"{show['slug']} {code}" in recipe['cfg'].get('skip', []) or cur.get('status') in FINAL and not cur.get('nofile') or cur.get('status') == 'pending':
+            return None
+        if cur and not self.todo(key, recipe) and not (cur['status'] == 'delivered' and self.changed(cur, row, season)):
+            return None
+        if not replaceable(row.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
+            return None
+        base = {'show': show['title'], 'slug': show['slug'], 'family': recipe['family'], 'code': code, 'title': row['title'], 'event': season['title'],
+                'date': row.get('originally_available'), 'nofile': True}
+        ep = {'s': season['number'], 'e': row['number'], 'code': code, 'title': row['title'], 'generic': False, 'file': '', 'duration_ms': 0,
+              'date': row.get('originally_available'), 'summary': row.get('summary'), 'nofile': True,
+              'season': {k: v for k, v in season.items() if k != 'episodes'}}
+        return key, base, {'ep': ep}, {'episode_id': row['id'], 'season': season['title']}, recipe, show
+
+    def deliver_batch(self, batch):
+        """Drawn side by side, uploaded one at a time, and the state is saved after each so that an upload is never forgotten."""
+        root = WORK / 'nofile'
+        shutil.rmtree(root, ignore_errors=True)
+
+        def draw(j):
+            try:
+                return self.render(f"{j[1]['slug']}__{j[1]['code']}", 'card', j[4], j[5], j[2], root / j[0].replace(':', '-'), 0, j[1]['code'])
+            except Exception as ex:
+                return ex
+
+        def put(j, got):
+            if isinstance(got, Exception):
+                raise got
+            key, base, _, extra = j[:4]
+            meta = {'job': f"{base['slug']}__{base['code']}", 'key': key, 'kind': 'card', **base, **extra}
+            src = root / key.replace(':', '-') / got['candidates'][0]['file']
+            try:
+                new = deliver(self.state, meta, src)
+            except Moved as ex:
+                log('made again later:', meta['job'], ex)
+                self.items.pop(key, None) if not self.items.get(key, {}).get('url') else self.items[key].update(status='retry')
+                return
+            self.items[key] = {**base, **new, 'missing': got['missing'], 'since': iso()}
+
+        with concurrent.futures.ThreadPoolExecutor(RENDERERS) as pool:
+            for j, got in zip(batch, pool.map(draw, batch)):
+                METRICS['last_tick'] = time.time()
+                if self.guard(j[0], j[1], lambda: put(j, got)) == 'later':
+                    break
+                write_json(STATE, self.state)
+        shutil.rmtree(root, ignore_errors=True)
 
     def still_source(self, f):
         rule = session(f['recipe']['cfg'], f['title'])
@@ -540,14 +688,31 @@ class Cycle:
 
     def make(self, key, base, recipe, kind, show, spec, extra, box):
         cur = self.items.get(key, {})
-        offset = cur.get('offset', 0) if cur.get('status') == 'retry' else 0
+        offset = cur.get('offset', 0) if cur.get('status') == 'retry' and not base.get('nofile') else 0
         name = f"{base['slug']}__{base['code']}"
         log('render', name, repr(base['title']))
         out = box / 'pending' / f'.{name}'
+        got = self.render(name, kind, recipe, show, spec, out, offset, base['code'])
+        if not got['candidates']:
+            return self.mark(key, 'held', **base, reason='no more stills to try', held_at=time.time())
+        notes = recipe['cfg'].get('notes', '')
+        if base.get('nofile'):
+            notes += NOFILE_NOTES
+        meta = {'job': name, 'key': key, 'kind': kind, **base, 'candidates': got['candidates'], 'missing': got['missing'], 'offset': offset,
+                'retry_note': cur.get('why', ''), 'notes': notes, 'created': iso(), **extra,
+                'references': [] if base.get('nofile') else self.references(recipe['family'], kind, out)}
+        write_json(out / 'meta.json', meta)
+        final = box / 'pending' / name
+        shutil.rmtree(final, ignore_errors=True)
+        os.replace(out, final)
+        self.mark(key, 'pending', **base, job=name, missing=got['missing'])
+
+    @staticmethod
+    def render(name, kind, recipe, show, spec, out, offset, code):
         shutil.rmtree(out, ignore_errors=True)
         slim = {k: v for k, v in show.items() if k != 'seasons'}
         sj = WORK / f'{name}.json'
-        write_json(sj, {'kind': kind, 'recipe': str(recipe['dir']), 'cfg': recipe['cfg'], 'show': slim, 'code': base['code'],
+        write_json(sj, {'kind': kind, 'recipe': str(recipe['dir']), 'cfg': recipe['cfg'], 'show': slim, 'code': code,
                         'kit': str(HOME / 'kit'), 'work': str(sj.with_suffix('.work')), 'out': str(out), 'offset': offset, **spec})
         r = subprocess.run([sys.executable, str(HERE / 'render_job.py'), str(sj)], capture_output=True, text=True, timeout=1500)
         res = sj.with_suffix('.result.json')
@@ -556,17 +721,8 @@ class Cycle:
         got = json.loads(res.read_text())
         res.unlink()
         sj.unlink()
-        shutil.rmtree(Path(sj).with_suffix('.work'), ignore_errors=True)
-        if not got['candidates']:
-            return self.mark(key, 'held', **base, reason='no more stills to try', held_at=time.time())
-        meta = {'job': name, 'key': key, 'kind': kind, **base, 'candidates': got['candidates'], 'missing': got['missing'], 'offset': offset,
-                'retry_note': cur.get('why', ''), 'notes': recipe['cfg'].get('notes', ''), 'created': iso(), **extra,
-                'references': self.references(recipe['family'], kind, out)}
-        write_json(out / 'meta.json', meta)
-        final = box / 'pending' / name
-        shutil.rmtree(final, ignore_errors=True)
-        os.replace(out, final)
-        self.mark(key, 'pending', **base, job=name, missing=got['missing'])
+        shutil.rmtree(sj.with_suffix('.work'), ignore_errors=True)
+        return got
 
     def references(self, family, kind, out):
         d = STATE.parent / 'references' / family / kind
@@ -640,7 +796,7 @@ def deliver(state, meta, src, approved=False):
 
 
 def again(cur):
-    return {**{k: cur[k] for k in ('show', 'slug', 'family', 'code', 'title', 'path', 'url') if k in cur}, 'status': 'retry', 'since': iso()}
+    return {**{k: cur[k] for k in ('show', 'slug', 'family', 'code', 'title', 'path', 'url', 'event', 'date', 'nofile') if k in cur}, 'status': 'retry', 'since': iso()}
 
 
 def decisions():
@@ -679,6 +835,8 @@ def apply_decision(state, d, box):
         base['path'] = meta['path']
     if meta['kind'] == 'card':
         base['event'] = meta['season']
+        if meta.get('nofile'):
+            base.update(nofile=True, date=meta.get('date'))
     if meta['kind'] == 'poster':
         base['tributed'] = bool(meta.get('tribute'))
         if meta.get('bare'):
@@ -692,8 +850,9 @@ def apply_decision(state, d, box):
         src = pdir / meta['candidates'][int(d['pick']) - 1]['file']
         new = {**base, **deliver(state, meta, src), 'why': why}
         if new['status'] in ('delivered', 'shadow'):
-            keep_reference(meta, src)
-    elif action == 'retry' and cur.get('retries', 0) < MAX_RETRIES:
+            if not meta.get('nofile'):
+                keep_reference(meta, src)
+    elif action == 'retry' and not meta.get('nofile') and cur.get('retries', 0) < MAX_RETRIES:
         new = {**base, 'status': 'retry', 'why': why, 'retries': cur.get('retries', 0) + 1, 'offset': meta['offset'] + len(meta['candidates'])}
     else:
         new = {**base, 'status': 'held', 'held_at': time.time(), 'reason': ('reviewer: ' if action == 'hold' else 'no good picture after all rounds: ') + why}
@@ -800,7 +959,7 @@ def refresh_plex():
     state, seasons = load_state(), {}
     sent = state.setdefault('plex_sent', {})
     for k, v in state['items'].items():
-        if v.get('status') == 'delivered' and v.get('plex') != 'shown':
+        if v.get('status') == 'delivered' and v.get('plex') != 'shown' and not v.get('nofile'):
             seasons.setdefault((v['slug'], None if k.startswith('show:') else int(v['code'][1:].split('E')[0])), []).append((k, v))
     plex, changed = Plex(), False
     for (slug, s), items in seasons.items():
