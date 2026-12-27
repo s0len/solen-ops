@@ -115,6 +115,21 @@ def item_code(s, e):
     return f'S{s:02d}E{e:02d}'
 
 
+def side_file(name):
+    f = HOME / name
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def keep_old(meta, url):
+    """A copy of the owner's earlier art before it is replaced."""
+    dst = HOME / 'replaced' / meta['slug'] / f"{meta['code']}-{Path(urlsplit(url).path).name}"
+    if not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + '.part')
+        tmp.write_bytes(fetch(url, 40 * 1024 * 1024))
+        os.replace(tmp, dst)
+
+
 def replaceable(url, ours, placeholders, digest):
     """Empty slots, hotlinked TheSportsDB art, known placeholders and our own uploads. Anything else is someone's work."""
     if not url or url == ours:
@@ -171,8 +186,9 @@ class Cycle:
         self.state = load_state()
         self.items = self.state['items']
         self.recipes = load_recipes()
-        never = HOME / 'never-make.json'
-        self.never = json.loads(never.read_text()) if never.exists() else {}
+        self.never = side_file('never-make.json')
+        self.dates = side_file('dates.json')
+        self.old_art = set(side_file('old-art.json'))
         self.files = [f for f in scan_library(LIBRARY) if f['show'] not in IGNORE]
         self.shows = {}
         self.eps = {}
@@ -187,7 +203,12 @@ class Cycle:
 
     def episodes(self, slug, s):
         if (slug, s) not in self.eps:
-            self.eps[(slug, s)] = self.db.episodes(slug, s)
+            rows = self.db.episodes(slug, s)
+            for r in rows:
+                stored, right = self.dates.get(str(r['id']), (None, None))
+                if right and (r.get('originally_available') or '')[:10] == stored:
+                    r['originally_available'] = right
+            self.eps[(slug, s)] = rows
         return self.eps[(slug, s)]
 
     def digest(self, url):
@@ -209,7 +230,9 @@ class Cycle:
     def todo(self, key, recipe):
         cur = self.items.get(key, {})
         if cur.get('status') == 'held':
-            return recipe['published'] > cur.get('held_at', 0)
+            return recipe['published'] > cur.get('held_at', 0) or (key.startswith('file:') and time.time() - cur.get('held_at', 0) > 86400)
+        if cur.get('status') == 'existing' and cur.get('url_kept') in self.old_art:
+            return True
         return cur.get('status') not in FINAL
 
     def run(self):
@@ -230,7 +253,7 @@ class Cycle:
                 continue
             f.update(slug=row['slug'], recipe=recipe)
             key = paths.get(f['path'])
-            if time.time() - f['mtime'] >= SETTLE and (not key or self.todo(key, recipe)):
+            if time.time() - f['mtime'] >= SETTLE and self.todo(key or 'file:' + f['path'], recipe):
                 todo.append(f)
         retry = [f for f in todo if self.items.get(paths.get(f['path']), {}).get('status') == 'retry']
         for f in retry + [f for f in todo if f not in retry]:
@@ -288,7 +311,7 @@ class Cycle:
         if not self.todo(key, f['recipe']):
             return
         cur = self.items.get(key, {})
-        if not replaceable(row.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
+        if row.get('url_poster') not in self.old_art and not replaceable(row.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=row['url_poster'])
         src = self.still_source(f)
         if src is None:
@@ -347,7 +370,7 @@ class Cycle:
             return None
         if not trib and not on_disk and not (moved and cur.get('url')):
             return self.mark(key, 'waiting', **base, reason={'pending': 'last edition is not decided yet'}.get(state, 'no earlier edition found; made when the first file lands'))
-        if not replaceable(season.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
+        if season.get('url_poster') not in self.old_art and not replaceable(season.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=season['url_poster'])
         if self.room <= 0 or self.backfill_full():
             if cur.get('status') != 'retry':
@@ -460,8 +483,12 @@ def deliver(state, meta, src, approved=False):
     c.state = state
     row, put = upload(TVSportsDB(), meta, src)
     cur = state['items'].get(meta['key'], {})
-    if not replaceable(row.get('url_poster'), cur.get('url'), c.placeholders(), c.digest):
-        return {'status': 'existing', 'url_kept': row['url_poster']}
+    now = row.get('url_poster')
+    old = meta['kind'] != 'show' and now in side_file('old-art.json')
+    if not old and not replaceable(now, cur.get('url'), c.placeholders(), c.digest):
+        return {'status': 'existing', 'url_kept': now}
+    if old:
+        keep_old(meta, now)
     url = put()
     METRICS['delivered_total'] += 1
     log('delivered', meta['job'], url)

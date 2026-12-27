@@ -21,6 +21,11 @@ pod, PVC, Hermes login, memory and review prompt.
 - **Existing art.** Only empty slots, TheSportsDB images and the "AWAITING IMAGE" placeholders are filled. All other
   art stays; the row is read again right before every upload.
 - FIFA World Cup 2026 is ignored (`SPORT_IGNORE_SHOWS`).
+- `sport-engine/old-art.json` lists the urls of earlier art that the owner wants in the new look (yes given 2026-12-27).
+  Only those exact urls are replaced, so art added later is safe. A copy goes to `sport-engine/replaced/<show slug>/`.
+  Show posters are never replaced this way.
+- `sport-engine/dates.json` (`{"<episode id>": ["<stored date>", "<right date>"]}`) corrects dates that tvsportsdb has wrong
+  until its sync is fixed. An entry stops counting once the stored date changes.
 - `sport-engine/never-make.json` (`{"<episode id>": "<title>"}`) lists tvsportsdb rows that will be removed. They get no
   card. An upload locks its row, and the tvsportsdb sync never renumbers or removes a season with a locked row.
 

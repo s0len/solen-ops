@@ -195,6 +195,29 @@ class Flow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_only_listed_old_art_is_replaced_and_a_copy_is_kept(self):
+        old = 'https://' + worker.OWN_ART + '/episode/9/poster/a.jpg'
+        self.ep['url_poster'] = old
+        with mock.patch.object(worker, 'fetch', return_value=b'old'), mock.patch.object(worker.time, 'sleep'), \
+                mock.patch.object(worker, 'LIVE', {'all'}):
+            worker.Cycle().run()
+            self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'existing')
+            (worker.HOME / 'old-art.json').write_text(json.dumps([old]))
+            worker.Cycle().run()
+            self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'pending')
+            self.db.set_image.return_value = 'https://x/new.jpg'
+            self.decide('formula-1-2026__S01E02', action='pick', pick=1)
+        self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'delivered')
+        self.assertEqual((worker.HOME / 'replaced/formula-1-2026/S01E02-a.jpg').read_bytes(), b'old')
+
+    def test_a_wrong_stored_date_is_corrected(self):
+        self.ep['originally_available'] = '2026-09-10'
+        f = worker.HOME / 'dates.json'
+        f.write_text(json.dumps({'9': ['2026-09-10', '2026-09-09']}))
+        self.assertEqual(worker.Cycle().episodes('formula-1-2026', 1)[0]['originally_available'], '2026-09-09')
+        self.ep['originally_available'] = '2026-09-12'
+        self.assertEqual(worker.Cycle().episodes('formula-1-2026', 1)[0]['originally_available'], '2026-09-12')
+
     def test_a_row_that_will_be_removed_gets_no_card(self):
         f = worker.HOME / 'never-make.json'
         f.write_text(json.dumps({'9': 'Another title'}))
