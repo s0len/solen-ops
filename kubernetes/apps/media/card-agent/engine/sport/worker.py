@@ -682,6 +682,22 @@ def release():
                 os.replace(p, EXCHANGE / 'pending' / p.name)
 
 
+def redo():
+    """HOME/agent/redo lists pictures to make again, one '<show slug> <SxxExx>' a line."""
+    f = HOME / 'agent/redo'
+    if not f.exists():
+        return
+    want, state = {tuple(line.split()) for line in f.read_text().splitlines() if line.strip()}, load_state()
+    for k, v in state['items'].items():
+        if (v.get('slug'), v.get('code')) in want and v.get('status') in ('delivered', 'held'):
+            state['items'][k] = again(v)
+            want.discard((v['slug'], v['code']))
+    write_json(STATE, state)
+    f.unlink()
+    if want:
+        log('redo: nothing delivered or held for', sorted(want))
+
+
 def promote():
     """A family that went live: upload its shadow pictures that the owner left in the folder."""
     state, n = load_state(), 0
@@ -852,6 +868,7 @@ def serve():
         try:
             decisions()
             release()
+            redo()
             promote()
             approved()
             refresh_plex()

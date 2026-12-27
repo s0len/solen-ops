@@ -240,6 +240,22 @@ class Flow(unittest.TestCase):
             worker.release()
         self.assertEqual([p.name for p in (worker.EXCHANGE / 'pending').iterdir()], ['formula-1-2026__S01E00'])
 
+    def test_redo_makes_a_delivered_picture_again_over_our_own(self):
+        with mock.patch.object(worker, 'LIVE', {'all'}):
+            worker.Cycle().run()
+            state = worker.load_state()
+            key = next(k for k, v in state['items'].items() if v['code'] == 'S01E00')
+            slug = state['items'][key]['slug']
+            state['items'][key] = {**state['items'][key], 'status': 'delivered', 'url': 'https://x/own.jpg'}
+            worker.write_json(worker.STATE, state)
+            f = worker.HOME / 'agent/redo'
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f'{slug} S01E00\nother S09E00\n')
+            worker.redo()
+        cur = worker.load_state()['items'][key]
+        self.assertEqual((cur['status'], cur['url']), ('retry', 'https://x/own.jpg'))
+        self.assertFalse(f.exists())
+
     def test_posters_go_before_old_files_and_after_new_ones(self):
         order = []
         with mock.patch.object(worker, 'log', lambda *a: order.append(a[1]) if a[0] == 'render' else None):

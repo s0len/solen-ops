@@ -84,6 +84,8 @@ the worker container:
 
 `/posters/_maker/sport-engine/agent/`: `status.json`, `held.json`, `waiting.json`, `recent.json`, `missing-assets.json`
 (badges and flags a hook lacks) and `uncovered.json` (shows with no recipe). `touch run-now` starts a cycle.
+A file `redo` there with lines like `snooker-uk-championship S2026E00` makes delivered or held pictures again; the new one
+replaces ours after review.
 
 ## The login
 
