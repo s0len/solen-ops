@@ -588,6 +588,32 @@ class FileTitles(unittest.TestCase):
         self.assertFalse(worker.same_title('Race', None))
 
 
+class PlexStandIn(unittest.TestCase):
+    def test_a_picture_that_leads_away_from_plex_counts_as_not_shown(self):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302 if self.path == '/away' else 200)
+                self.send_header('Location', 'http://192.0.2.1/photo')
+                self.end_headers()
+                self.wfile.write(b'x')
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        p = worker.Plex()
+        p.url = f'http://127.0.0.1:{srv.server_port}'
+        p.lists = {4: {'tvsportsdb-episode-ufc-2026-6-3': {'thumb': '/away'}, 'tvsportsdb-episode-ufc-2026-6-1': {'thumb': '/here'}}}
+        self.assertIsNone(p.picture('ufc-2026', 'S06E03'))
+        self.assertEqual(p.picture('ufc-2026', 'S06E01'), '9dd4e461268c8034f5c8564e155c67a6')
+
+
 class RoundNamedAfterASession(unittest.TestCase):
     def test_the_second_race_keeps_its_place(self):
         rows = [{'id': 1, 'number': 12, 'title': 'Shanghai ePrix'}, {'id': 2, 'number': 13, 'title': 'Shanghai ePrix Free Practice 3'},

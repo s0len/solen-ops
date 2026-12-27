@@ -174,7 +174,15 @@ def replaceable(url, ours, placeholders, digest):
     return host == OWN_ART and digest(url) in placeholders
 
 
+class StayOnPlex(urllib.request.HTTPRedirectHandler):
+    """Plex sends a request for a stand-in picture on to the internet, which the agent cannot reach."""
+    def redirect_request(self, *a):
+        return None
+
+
 class Plex:
+    opener = urllib.request.build_opener(StayOnPlex)
+
     def __init__(self):
         self.url, self.token = E('PLEX_URL', '').rstrip('/'), E('PLEX_TOKEN', '')
         self.section = E('SPORT_PLEX_SECTION', 'Sport')
@@ -182,7 +190,7 @@ class Plex:
 
     def req(self, method, path):
         r = urllib.request.Request(self.url + path, method=method, headers={'X-Plex-Token': self.token, 'Accept': 'application/xml'})
-        with urllib.request.urlopen(r, timeout=60) as f:
+        with self.opener.open(r, timeout=60) as f:
             return f.read()
 
     def rows(self, kind):
@@ -227,7 +235,7 @@ class Plex:
         try:
             return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
         except urllib.error.HTTPError as ex:
-            if ex.code != 404:
+            if ex.code not in (301, 302, 303, 307, 308, 404):
                 raise
             return None
 
