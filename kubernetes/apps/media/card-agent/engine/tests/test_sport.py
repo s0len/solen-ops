@@ -203,6 +203,51 @@ class Flow(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_manual_review_takes_old_files_and_posters_past_the_quota_and_hands_back_the_rest(self):
+        flag = worker.HOME / 'agent/manual-review'
+        flag.parent.mkdir(parents=True)
+        flag.touch()
+        with mock.patch.object(worker, 'LIVE', {'all'}), mock.patch.object(worker, 'BACKFILL_PER_HOUR', 0):
+            worker.Cycle().run()
+            box = worker.EXCHANGE / 'manual'
+            self.assertEqual({p.name for p in (box / 'pending').iterdir()}, {'formula-1-2026__S01E00', 'formula-1-2026__S01E02'})
+            self.assertFalse(list((worker.EXCHANGE / 'pending').glob('*')))
+            self.db.set_image.return_value = 'https://x/new.jpg'
+            (box / 'decisions').mkdir()
+            (box / 'decisions/formula-1-2026__S01E02.json').write_text(json.dumps({'job': 'formula-1-2026__S01E02', 'action': 'pick', 'pick': 1}))
+            worker.decisions()
+            self.assertEqual(worker.load_state()['items']['episode:9']['status'], 'delivered')
+            flag.unlink()
+            (worker.EXCHANGE / 'pending').mkdir()
+            worker.release()
+        self.assertEqual([p.name for p in (worker.EXCHANGE / 'pending').iterdir()], ['formula-1-2026__S01E00'])
+
+    def test_posters_go_before_old_files_and_after_new_ones(self):
+        order = []
+        with mock.patch.object(worker, 'log', lambda *a: order.append(a[1]) if a[0] == 'render' else None):
+            worker.Cycle().run()
+            self.assertEqual(order, ['formula-1-2026__S01E00', 'formula-1-2026__S01E02'])
+            worker.STATE.unlink()
+            os.utime(self.file, (worker.time.time() - 600,) * 2)
+            order.clear()
+            worker.Cycle().run()
+        self.assertEqual(order, ['formula-1-2026__S01E02', 'formula-1-2026__S01E00'])
+
+    def test_this_season_gets_posters_without_files_and_old_seasons_do_not(self):
+        self.file.unlink()
+        year = worker.dt.date.today().year
+        r = worker.HOME / 'recipes/formula-1/sport.json'
+        r.write_text(json.dumps({'family': 'formula-1', 'match': [r'.+'], 'tribute': {'league': 4370}, 'tributes': {'cup-.+': None}}))
+        slugs = [f'cup-{year}-{year + 1}', f'cup-{year - 1}-{year}', f'gala-{year - 1}-{year}', f'gone-{year - 3}', 'masters']
+        self.db.shows.return_value = [{'title': x, 'slug': x} for x in slugs]
+        self.db.show.side_effect = lambda slug: {'slug': slug, 'title': slug, 'seasons': [
+            {'id': f'{slug}/{n}', 'number': n, 'title': 'Round', 'url_poster': None, 'version': 1} for n in ((year, year - 1) if slug == 'masters' else (1,))]}
+        self.trib = ('pending', None)
+        with mock.patch.object(worker, 'MAX_PENDING', 99), mock.patch.object(worker, 'MAX_JOBS', 99):
+            worker.Cycle().run()
+        got = {k: v['status'] for k, v in worker.load_state()['items'].items()}
+        self.assertEqual(got, {f'season:{slugs[0]}/1': 'pending', f'season:{slugs[2]}/1': 'waiting', f'season:masters/{year}': 'waiting'})
+
     def test_only_listed_old_art_is_replaced_and_a_copy_is_kept(self):
         old = 'https://' + worker.OWN_ART + '/episode/9/poster/a.jpg'
         self.ep['url_poster'] = old

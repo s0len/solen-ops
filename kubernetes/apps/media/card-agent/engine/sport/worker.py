@@ -6,6 +6,7 @@
 A family is live when SPORT_LIVE names it (or is "all"); every other family only writes to Granska-kort/sport.
 """
 import argparse
+import concurrent.futures
 import datetime as dt
 import hashlib
 import http.server
@@ -44,7 +45,10 @@ CYCLE = int(E('SPORT_CYCLE_SECONDS', '300'))
 POSTER_SWEEP = int(E('SPORT_POSTER_SWEEP_SECONDS', '10800'))
 MAX_JOBS = int(E('SPORT_MAX_JOBS_PER_CYCLE', '4'))
 MAX_PENDING = int(E('SPORT_MAX_PENDING', '8'))
-BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '5'))
+BACKFILL_PER_HOUR = int(E('SPORT_BACKFILL_PER_HOUR', '10'))
+MANUAL_JOBS = int(E('SPORT_MANUAL_JOBS_PER_CYCLE', '24'))
+MANUAL_PENDING = int(E('SPORT_MANUAL_PENDING', '80'))
+RENDERERS = int(E('SPORT_RENDERERS', '3'))
 NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
 PLEX_WAIT = 300
 MAX_RETRIES = int(E('SPORT_MAX_RETRIES', '2'))
@@ -106,6 +110,25 @@ def load_recipes():
 
 def recipe_for(recipes, slug):
     return next((r for r in recipes.values() if any(re.fullmatch(p, slug) for p in r['cfg']['match'])), None)
+
+
+def manual():
+    """While HOME/agent/manual-review exists, old files and posters wait in EXCHANGE/manual for a person instead of Hermes."""
+    return (HOME / 'agent/manual-review').exists()
+
+
+def boxes():
+    return EXCHANGE, EXCHANGE / 'manual'
+
+
+def tribute_cfg(recipe, slug):
+    """One recipe can serve several leagues: "tributes" maps a slug pattern to its own league, or to null for no winner."""
+    return next((v for p, v in (recipe['cfg'].get('tributes') or {}).items() if re.fullmatch(p, slug)), recipe['cfg'].get('tribute'))
+
+
+def slug_year(slug):
+    m = re.search(r'-?(20\d\d)(?:-20\d\d)?$', slug)
+    return (slug[:m.start()], int(m[1])) if m else (slug, None)
 
 
 def is_live(family):
@@ -226,6 +249,8 @@ class Cycle:
         self.eps = {}
         self.plan = []
         self.unknown, self.no_recipe = set(), set()
+        self.manual, self.batch, self.backfill = manual() and not dry, [], False
+        self.slots = min(MANUAL_JOBS, MANUAL_PENDING - sum(1 for _ in (EXCHANGE / 'manual/pending').glob('*/meta.json')))
         self.room = min(MAX_JOBS, MAX_PENDING - sum(1 for _ in (EXCHANGE / 'pending').glob('*/meta.json')))
 
     def show(self, slug):
@@ -299,21 +324,31 @@ class Cycle:
             if time.time() - f['mtime'] >= SETTLE and (self.todo(key or 'file:' + f['path'], recipe) or self.other_event(key, f)):
                 todo.append(f)
         retry = [f for f in todo if self.items.get(paths.get(f['path']), {}).get('status') == 'retry']
-        for f in retry + [f for f in todo if f not in retry]:
-            if self.room <= 0:
-                break
-            self.backfill = time.time() - f['mtime'] > NEW_FILE_DAYS * 86400
-            if self.backfill and self.backfill_full():
-                continue
-            self.guard(paths.get(f['path']) or 'file:' + f['path'], {'show': f['show'], 'code': item_code(f['s'], f['e']), 'title': f['title']},
-                       lambda f=f: self.card(f, paths))
+        todo = retry + [f for f in todo if f not in retry]
+        fresh = [f for f in todo if time.time() - f['mtime'] <= NEW_FILE_DAYS * 86400]
+        self.cards(fresh, paths, False)
         self.backfill = True
         if self.dry or time.time() - self.state.get('poster_sweep', 0) >= POSTER_SWEEP or any(
                 v['status'] in ('retry', 'queued') and k.startswith('season:') for k, v in self.items.items()):
             if self.posters() and not self.dry:
                 self.state['poster_sweep'] = time.time()
+        self.cards([f for f in todo if f not in fresh], paths, True)
+        self.flush()
         if not self.dry:
             write_json(STATE, self.state)
+
+    def cards(self, files, paths, backfill):
+        self.backfill = backfill
+        for f in files:
+            if self.full():
+                break
+            self.guard(paths.get(f['path']) or 'file:' + f['path'], {'show': f['show'], 'code': item_code(f['s'], f['e']), 'title': f['title']},
+                       lambda f=f: self.card(f, paths))
+
+    def full(self):
+        if self.manual and self.backfill:
+            return self.slots <= 0
+        return self.room <= 0 or self.backfill and self.backfill_full()
 
     def backfill_full(self):
         """Old files and posters share the reviewer's ChatGPT quota with other agents, so they go a few an hour."""
@@ -377,14 +412,21 @@ class Cycle:
         self.winners = tribute.Winners(STATE.parent / 'winners')
         have = {(f['show'], f['s']) for f in self.files}
         shows_on_disk = {f['show'] for f in self.files}
-        done = True
+        done, latest = True, {}
+        for row in self.by_title.values():
+            series, year = slug_year(row['slug'])
+            latest[series] = max(latest.get(series, 0), year or 0)
         for row in sorted(self.by_title.values(), key=lambda s: s['slug']):
             recipe = recipe_for(self.recipes, row['slug'])
-            m = re.search(r'(20\d\d)(?:-20\d\d)?$', row['slug'])
-            if not recipe or recipe['cfg'].get('posters') is False or not (row['title'] in shows_on_disk or (m and int(m[1]) >= dt.date.today().year)):
+            (series, year), this = slug_year(row['slug']), dt.date.today().year
+            on_disk = row['title'] in shows_on_disk
+            current = year is None or year >= this or year == latest[series] == this - 1
+            if not recipe or recipe['cfg'].get('posters') is False or not (on_disk or current):
                 continue
             show = self.show(row['slug'])
             for season in sorted(show['seasons'], key=lambda s: s['number']):
+                if year is None and not on_disk and season['number'] < this:
+                    continue
                 base = {'show': row['title'], 'slug': row['slug'], 'family': recipe['family'], 'code': item_code(season['number'], 0),
                         'title': season['title']}
                 got = self.guard(f"season:{season['id']}", base, lambda: self.poster(recipe, show, season, base, (row['title'], season['number']) in have))
@@ -395,39 +437,40 @@ class Cycle:
         return done
 
     def poster(self, recipe, show, season, base, on_disk):
-        key, cfg = f"season:{season['id']}", recipe['cfg']
+        key, cfg, honour = f"season:{season['id']}", recipe['cfg'], tribute_cfg(recipe, show['slug'])
         cur = self.items.get(key, {})
         moved = cur.get('title') and tribute.tokens(cur['title']) != tribute.tokens(season['title'])
-        late = bool(cfg.get('tribute')) and cur.get('tributed') is False and cur.get('status') in ('delivered', 'shadow')
+        bare = on_disk and cur.get('bare') and cur.get('status') == 'delivered'
+        late = bool(honour) and cur.get('tributed') is False and cur.get('status') in ('delivered', 'shadow')
         if moved and cur['status'] in ('delivered', 'shadow', 'held'):
             log('season row was renumbered', key, cur['title'], '->', season['title'])
-        elif late:
+        elif late or bare:
             pass
         elif not self.todo(key, recipe):
             return None
         if cur.get('status') == 'pending':
             return None
         trib, state = None, 'none'
-        if cfg.get('tribute') and not tribute.SESSION.search(tribute.TAIL.sub('', season['title'])):
-            state, trib = self.winners.find(show['slug'], season, show['seasons'], cfg['tribute'])
-        if late and not trib and not moved:
+        if honour and not tribute.SESSION.search(tribute.TAIL.sub('', season['title'])):
+            state, trib = self.winners.find(show['slug'], season, show['seasons'], honour)
+        if late and not trib and not moved and not bare:
             return None
-        if not trib and not on_disk and not (moved and cur.get('url')):
-            return self.mark(key, 'waiting', **base, reason={'pending': 'last edition is not decided yet'}.get(state, 'no earlier edition found; made when the first file lands'))
+        if state == 'pending' and not on_disk and not (moved and cur.get('url')):
+            return self.mark(key, 'waiting', **base, reason='last edition is not decided yet')
         if season.get('url_poster') not in self.old_art and not replaceable(season.get('url_poster'), cur.get('url'), self.placeholders(), self.digest):
             return self.mark(key, 'existing', **base, url_kept=season['url_poster'])
-        if self.room <= 0 or self.backfill_full():
+        if self.full():
             if cur.get('status') != 'retry':
                 self.mark(key, 'queued', **base)
             return 'full'
         still = None
         if not trib and cfg.get('poster_source'):
             still = self.own_file(base['show'], season['number'], cfg['poster_source'])
-            if not still:
+            if not still and on_disk:
                 return self.mark(key, 'waiting', **base, reason='waits for a file to take the still from')
         eps = self.episodes(show['slug'], season['number'])
         full = {**season, 'episodes': eps, 'tribute': trib}
-        extra = {'season_id': season['id'], 'season': season['title'],
+        extra = {'season_id': season['id'], 'season': season['title'], 'bare': bool(cfg.get('poster_source') and not trib and not still),
                  'tribute': f"{trib['winner']} ({trib['team'] or 'no team'}), {trib['season']}" if trib else None,
                  'not_before': (dt.date.fromisoformat(trib['date']) + dt.timedelta(days=POSTER_DELAY_DAYS)).isoformat() if trib and trib.get('date') else None}
         self.submit(key, base, recipe, 'poster', show, {'season': full, 'still_file': still}, extra)
@@ -439,21 +482,37 @@ class Cycle:
 
     def submit(self, key, base, recipe, kind, show, spec, extra):
         self.plan.append((kind, base['show'], base['code'], base['title'], extra.get('tribute') or ''))
-        self.room -= 1
+        by_hand = self.manual and self.backfill
+        if by_hand:
+            self.slots -= 1
+        else:
+            self.room -= 1
         if self.dry:
+            return
+        if by_hand:
+            self.batch.append((key, base, (recipe, kind, show, spec, extra, EXCHANGE / 'manual')))
             return
         if self.backfill:
             self.state.setdefault('backfill', []).append(time.time())
+        self.make(key, base, recipe, kind, show, spec, extra, EXCHANGE)
+
+    def flush(self):
+        batch, self.batch = self.batch, []
+        with concurrent.futures.ThreadPoolExecutor(RENDERERS) as pool:
+            for _ in pool.map(lambda j: self.guard(j[0], j[1], lambda: self.make(j[0], j[1], *j[2])), batch):
+                METRICS['last_tick'] = time.time()
+
+    def make(self, key, base, recipe, kind, show, spec, extra, box):
         cur = self.items.get(key, {})
         offset = cur.get('offset', 0) if cur.get('status') == 'retry' else 0
         name = f"{base['slug']}__{base['code']}"
         log('render', name, repr(base['title']))
-        out = EXCHANGE / 'pending' / f'.{name}'
+        out = box / 'pending' / f'.{name}'
         shutil.rmtree(out, ignore_errors=True)
         slim = {k: v for k, v in show.items() if k != 'seasons'}
         sj = WORK / f'{name}.json'
         write_json(sj, {'kind': kind, 'recipe': str(recipe['dir']), 'cfg': recipe['cfg'], 'show': slim, 'code': base['code'],
-                        'kit': str(HOME / 'kit'), 'work': str(WORK), 'out': str(out), 'offset': offset, **spec})
+                        'kit': str(HOME / 'kit'), 'work': str(sj.with_suffix('.work')), 'out': str(out), 'offset': offset, **spec})
         r = subprocess.run([sys.executable, str(HERE / 'render_job.py'), str(sj)], capture_output=True, text=True, timeout=1500)
         res = sj.with_suffix('.result.json')
         if r.returncode or not res.exists():
@@ -461,14 +520,14 @@ class Cycle:
         got = json.loads(res.read_text())
         res.unlink()
         sj.unlink()
-        shutil.rmtree(WORK / base['slug'], ignore_errors=True)
+        shutil.rmtree(Path(sj).with_suffix('.work'), ignore_errors=True)
         if not got['candidates']:
             return self.mark(key, 'held', **base, reason='no more stills to try', held_at=time.time())
         meta = {'job': name, 'key': key, 'kind': kind, **base, 'candidates': got['candidates'], 'missing': got['missing'], 'offset': offset,
                 'retry_note': cur.get('why', ''), 'notes': recipe['cfg'].get('notes', ''), 'created': iso(), **extra,
                 'references': self.references(recipe['family'], kind, out)}
         write_json(out / 'meta.json', meta)
-        final = EXCHANGE / 'pending' / name
+        final = box / 'pending' / name
         shutil.rmtree(final, ignore_errors=True)
         os.replace(out, final)
         self.mark(key, 'pending', **base, job=name, missing=got['missing'])
@@ -549,16 +608,15 @@ def again(cur):
 
 
 def decisions():
-    ddir = EXCHANGE / 'decisions'
-    files = sorted(ddir.glob('*.json')) if ddir.is_dir() else []
+    files = [f for box in boxes() for f in sorted((box / 'decisions').glob('*.json'))]
     if not files:
         return
     state = load_state()
     for f in files:
         try:
-            apply_decision(state, json.loads(f.read_text()))
+            apply_decision(state, json.loads(f.read_text()), f.parent.parent)
         except Moved as ex:
-            pdir = EXCHANGE / 'pending' / f.stem
+            pdir = f.parent.parent / 'pending' / f.stem
             meta = json.loads((pdir / 'meta.json').read_text())
             log('made again:', f.stem, ex)
             state['items'][meta['key']] = {**again(state['items'].get(meta['key'], {})), 'why': str(ex)}
@@ -573,9 +631,9 @@ def decisions():
         write_json(STATE, state)
 
 
-def apply_decision(state, d):
+def apply_decision(state, d, box):
     name = d.get('job', '')
-    pdir = EXCHANGE / 'pending' / name
+    pdir = box / 'pending' / name
     if not JOB_RE.fullmatch(name) or not (pdir / 'meta.json').exists():
         return log('decision for unknown job', name)
     meta = json.loads((pdir / 'meta.json').read_text())
@@ -587,6 +645,8 @@ def apply_decision(state, d):
         base['event'] = meta['season']
     if meta['kind'] == 'poster':
         base['tributed'] = bool(meta.get('tribute'))
+        if meta.get('bare'):
+            base['bare'] = True
     if meta.get('missing'):
         base['missing'] = meta['missing']
     if cur.get('url'):
@@ -605,7 +665,20 @@ def apply_decision(state, d):
     dst = EXCHANGE / 'done' / name
     shutil.rmtree(dst, ignore_errors=True)
     dst.parent.mkdir(exist_ok=True)
+    if box != EXCHANGE:
+        for p in pdir.glob('*.jpg'):
+            if action != 'pick' or p != src:
+                p.unlink()
     os.replace(pdir, dst)
+
+
+def release():
+    """Manual review is over: what still waits there goes to Hermes."""
+    if not manual():
+        for p in (EXCHANGE / 'manual/pending').glob('[!.]*'):
+            if not (EXCHANGE / 'manual/decisions' / f'{p.name}.json').exists():
+                shutil.rmtree(EXCHANGE / 'pending' / p.name, ignore_errors=True)
+                os.replace(p, EXCHANGE / 'pending' / p.name)
 
 
 def promote():
@@ -720,7 +793,7 @@ def publish_status(cycle=None):
     METRICS.update(counts=counts, held=rows(state, 'held'), heartbeat=hb.stat().st_mtime if hb.exists() else 0,
                    pending_oldest=time.time() - min(dt.datetime.fromisoformat(p).timestamp() for p in pend) if pend else 0)
     d = HOME / 'agent'
-    write_json(d / 'status.json', {'updated': iso(), 'live': sorted(LIVE), 'counts': counts, 'pending_review': len(pend),
+    write_json(d / 'status.json', {'updated': iso(), 'live': sorted(LIVE), 'counts': counts, 'pending_review': len(pend), 'pending_manual': sum(1 for _ in (EXCHANGE / 'manual/pending').glob('*/meta.json')),
                                    'hermes_heartbeat': iso(METRICS['heartbeat']) if METRICS['heartbeat'] else None})
     write_json(d / 'held.json', rows(state, 'held', 'error'))
     write_json(d / 'waiting.json', rows(state, 'waiting', 'waiting_source', 'queued', 'retry'))
@@ -767,7 +840,7 @@ def prune_done(days=14):
 
 def serve():
     os.umask(0o002)
-    for d in ('pending', 'decisions', 'done'):
+    for d in ('pending', 'decisions', 'done', 'manual/pending', 'manual/decisions'):
         (EXCHANGE / d).mkdir(parents=True, exist_ok=True)
     threading.Thread(target=http.server.ThreadingHTTPServer(('0.0.0.0', int(E('PORT', '8080'))), Handler).serve_forever, daemon=True).start()
     log('sport agent worker up, live families:', ', '.join(sorted(LIVE)) or 'none (shadow)')
@@ -777,6 +850,7 @@ def serve():
         cycle = None
         try:
             decisions()
+            release()
             promote()
             approved()
             refresh_plex()

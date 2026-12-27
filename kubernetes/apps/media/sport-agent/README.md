@@ -41,8 +41,19 @@ folder are uploaded; one you deleted is held instead.
 
 The reviewer's ChatGPT quota is shared with `card-agent` and `alert-agent`. The first backfill night used all of it, and
 all three stopped. Files older than 3 days (`SPORT_NEW_FILE_DAYS`) and posters are therefore limited to
-`SPORT_BACKFILL_PER_HOUR` (5). New files are not limited. "Codex provider quota exhausted" in `/opt/data/cron/output`
+`SPORT_BACKFILL_PER_HOUR` (10). New files are not limited and go first, then posters, then old files. "Codex provider quota exhausted" in `/opt/data/cron/output`
 means the quota is out; the line says when it is back.
+
+While the file `sport-engine/agent/manual-review` exists, old files and posters go to `/exchange/manual/pending` instead,
+without the limit and without Hermes. Whoever reviews writes `/exchange/manual/decisions/<job>.json` in the `cardctl`
+format. When the file is removed, the jobs left there go to Hermes.
+
+## Seasons without files
+
+This season's shows (this year or later, or the newest season of a series when it began last year) get round posters also
+when nothing is on disk. A round that honours a winner waits until that race is decided. Older seasons get posters only
+when their files are on disk. `tributes` in a `sport.json` maps slug patterns to their own league when one recipe serves
+several, or to `null` for no winner. Episode cards are only made for files.
 
 ## How an image is uploaded
 
