@@ -173,6 +173,7 @@ class Flow(unittest.TestCase):
         db = mock.Mock()
         db.shows.return_value = [{'title': 'Formula 1 2026', 'slug': 'formula-1-2026'}]
         db.show.return_value = {'slug': 'formula-1-2026', 'title': 'Formula 1 2026', 'seasons': [self.season]}
+        db.season.side_effect = lambda slug, n: next((dict(x) for x in db.show.return_value['seasons'] if x['number'] == n), None)
         db.episodes.return_value = [self.ep]
         self.db = db
         self.trib = ('ok', {'winner': 'W', 'team': 'T', 'season': '2025'})
@@ -360,6 +361,26 @@ class Flow(unittest.TestCase):
         self.assertEqual(plex.picture('x-2026', 'S04E00', 'season'), md5(b'/s'))
         self.assertEqual(plex.picture('x-2026', 'S04E00'), md5(b'/e'))
         self.assertEqual(plex.picture('x-2026', 'SHOW', 'show'), md5(b'/show'))
+
+    def test_the_last_check_before_an_upload_does_not_trust_the_cached_show(self):
+        db = mock.Mock()
+        db.show.return_value = {'seasons': [{'id': 5, 'number': 1, 'title': 'Matchweek 1', 'url_poster': None, 'version': 1}]}
+        db.season.return_value = {'id': 5, 'number': 1, 'title': 'Matchweek 1', 'url_poster': 'https://x/added-later.jpg', 'version': 2}
+        meta = {'kind': 'poster', 'slug': 'x-2026', 'code': 'S01E00', 'title': 'Matchweek 1', 'season_id': 5, 'job': 'j'}
+        self.assertEqual(worker.upload(db, meta, 'x')[0]['url_poster'], 'https://x/added-later.jpg')
+        db.season.return_value = {**db.season.return_value, 'id': 6}
+        with self.assertRaises(worker.Moved):
+            worker.upload(db, meta, 'x')
+
+    def test_a_picture_plex_has_lost_is_refreshed_and_other_errors_are_not_hidden(self):
+        plex = worker.Plex()
+        plex.lists = {3: {'tvsportsdb-season-x-2026-4': {'thumb': '/s'}}}
+        gone = lambda code: mock.Mock(side_effect=worker.urllib.error.HTTPError('http://plex/s', code, '', {}, None))
+        plex.req = gone(404)
+        self.assertIsNone(plex.picture('x-2026', 'S04E00', 'season'))
+        plex.req = gone(500)
+        with self.assertRaises(worker.urllib.error.HTTPError):
+            plex.picture('x-2026', 'S04E00', 'season')
 
     def approve(self):
         f = worker.HOME / 'approved/formula-1-2026/01.jpg'

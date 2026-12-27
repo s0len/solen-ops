@@ -61,6 +61,15 @@ class TVSportsDB:
     def show(self, slug):
         return self.call('GET', f'/shows/{urllib.parse.quote(slug)}')
 
+    def season(self, slug, number):
+        """The season as it is now: show() is answered from a cache that can be five minutes old."""
+        try:
+            return self.call('GET', f'/shows/{urllib.parse.quote(slug)}/seasons/{number}')
+        except ApiError as ex:
+            if ex.status != 404:
+                raise
+            return None
+
     def episodes(self, slug, season):
         out = []
         while True:

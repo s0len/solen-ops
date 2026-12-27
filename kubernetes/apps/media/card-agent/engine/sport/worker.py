@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -172,7 +173,12 @@ class Plex:
             row = self.rows(3).get(f'tvsportsdb-season-{slug}-{s}') if kind == 'season' else self.rows(4).get(f'tvsportsdb-episode-{slug}-{s}-{e}')
         if row is None or not row.get('thumb'):
             return None
-        return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
+        try:
+            return hashlib.md5(self.req('GET', row.get('thumb'))).hexdigest()
+        except urllib.error.HTTPError as ex:
+            if ex.code != 404:
+                raise
+            return None
 
     def refresh(self, slug, s):
         """Plex fetches new art for an episode only when its season is refreshed with force. s None: the show itself."""
@@ -475,11 +481,13 @@ def upload(db, meta, src):
     s, e = int(meta['code'][1:].split('E')[0]), int(meta['code'].split('E')[1])
     if meta['kind'] == 'card':
         row = next((x for x in db.episodes(meta['slug'], s) if x['id'] == meta['episode_id']), None)
-        season = next((x for x in db.show(meta['slug'])['seasons'] if x['number'] == s), None)
+        season = db.season(meta['slug'], s)
         if not season or plain(season['title']) != plain(meta['season']):
             raise Moved('the season became another event while the job waited')
     else:
-        row = next((x for x in db.show(meta['slug'])['seasons'] if x['id'] == meta['season_id']), None)
+        row = db.season(meta['slug'], s)
+        if row and row['id'] != meta['season_id']:
+            row = None
     if not row or plain(row['title']) != plain(meta['title']):
         raise Moved('the row was renumbered while the job waited')
     kind = 'episode' if meta['kind'] == 'card' else 'season'
