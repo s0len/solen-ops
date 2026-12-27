@@ -7,6 +7,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from rules import Transient
+
 
 class ApiError(RuntimeError):
     def __init__(self, status, detail):
@@ -14,8 +16,25 @@ class ApiError(RuntimeError):
         self.status = status
 
 
+class QuotaSpent(ApiError, Transient):
+    """The account has used its uploads for today."""
+
+
 class TVSportsDB:
     logins = {}
+    quota = (0.0, None)
+
+    @classmethod
+    def uploads_left(cls):
+        """Uploads left today, or None when it is not known (a new day, or nothing uploaded yet)."""
+        until, left = cls.quota
+        return left if time.time() < until else None
+
+    @staticmethod
+    def note_quota(headers, left=None):
+        left = headers.get('X-Upload-Daily-Remaining') if left is None else left
+        if left is not None:
+            TVSportsDB.quota = float(headers.get('X-Upload-Quota-Reset') or time.time() + int(headers.get('Retry-After') or 3600)), int(left)
 
     def __init__(self, url=None, email=None, password=None):
         self.url = (url or os.environ['TVSPORTSDB_URL']).rstrip('/')
@@ -34,15 +53,20 @@ class TVSportsDB:
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     raw = r.read()
+                    self.note_quota(r.headers)
                     return json.loads(raw) if raw else None
             except urllib.error.HTTPError as ex:
                 if ex.code == 401 and auth and n == 0:
                     self.logins.pop((self.url, self.email), None)
                     continue
+                detail = ex.read().decode(errors='replace')
+                if ex.code == 429 and 'Daily upload' in detail:
+                    self.note_quota(ex.headers, 0)
+                    raise QuotaSpent(ex.code, detail) from None
                 if ex.code == 429 and n + 1 < tries:
                     time.sleep(min(int(ex.headers.get('Retry-After') or 5), 60))
                     continue
-                raise ApiError(ex.code, ex.read().decode(errors='replace')) from None
+                raise ApiError(ex.code, detail) from None
         raise ApiError(0, 'no answer')
 
     def login(self):
@@ -89,6 +113,8 @@ class TVSportsDB:
 
     def set_image(self, kind, row_id, slug, season, episode, data, filename, expect_version):
         """Upload under the numeric id, then PUT url_poster: only the PUT writes a revision and locks the field."""
+        if self.uploads_left() == 0:
+            raise QuotaSpent(429, 'no uploads left today')
         boundary = uuid.uuid4().hex
         parts = []
         for k, v in (('entity_type', kind), ('entity_id', str(row_id)), ('media_type', 'poster')):

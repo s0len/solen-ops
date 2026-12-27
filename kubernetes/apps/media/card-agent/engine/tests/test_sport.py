@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -151,6 +152,30 @@ class Art(unittest.TestCase):
         db.set_image('show', 7, 's-2026', None, None, b'x', 'f.jpg', 1)
         self.assertIn('/shows/s-2026', calls)
         self.assertFalse(any('unlock' in p for p in calls))
+
+
+class UploadQuota(unittest.TestCase):
+    def tearDown(self):
+        tvsdb.TVSportsDB.quota = (0.0, None)
+
+    def test_the_answer_about_a_spent_day_is_not_retried_and_ends_with_the_day(self):
+        now = tvsdb.time.time()
+        db = tvsdb.TVSportsDB('http://x', 'a', 'b')
+        no = tvsdb.urllib.error.HTTPError('u', 429, '', {'X-Upload-Quota-Reset': str(int(now) + 3600), 'X-Upload-Daily-Remaining': '0'},
+                                          io.BytesIO(b'{"detail":"Daily upload count limit reached."}'))
+        with mock.patch.object(db, 'login', return_value='t'), mock.patch.object(tvsdb.urllib.request, 'urlopen', side_effect=no) as net:
+            for _ in range(2):
+                with self.assertRaises(worker.Transient):
+                    db.set_image('episode', 1, 's', 1, 1, b'x', 'a.jpg', 1)
+        self.assertEqual((net.call_count, db.uploads_left()), (1, 0))
+        with mock.patch.object(tvsdb.time, 'time', return_value=now + 3700):
+            self.assertIsNone(db.uploads_left())
+
+    def test_the_count_comes_from_the_headers(self):
+        tvsdb.TVSportsDB.note_quota({'X-Upload-Daily-Remaining': '42', 'X-Upload-Quota-Reset': str(tvsdb.time.time() + 60)})
+        self.assertEqual(tvsdb.TVSportsDB.uploads_left(), 42)
+        tvsdb.TVSportsDB.note_quota({})
+        self.assertEqual(tvsdb.TVSportsDB.uploads_left(), 42)
 
 
 class PosterStills(unittest.TestCase):
@@ -672,6 +697,14 @@ class NoFile(unittest.TestCase):
         self.assertNotIn('episode:26', self.cycle())
         self.db.set_image.side_effect = lambda *a: 'https://x/1.jpg'
         self.assertEqual(self.cycle()['episode:26']['status'], 'delivered')
+
+    def test_a_spent_day_waits_without_errors_and_the_last_uploads_are_kept(self):
+        self.db.set_image.side_effect = tvsdb.QuotaSpent(429, 'Daily upload count limit reached.')
+        self.assertNotIn('episode:26', self.cycle())
+        self.db.set_image.reset_mock()
+        with mock.patch.object(worker, 'uploads_left', return_value=worker.NOFILE_RESERVE):
+            self.assertEqual(self.cycle(), {})
+        self.db.set_image.assert_not_called()
 
     def test_the_file_coming_later(self):
         path = worker.LIBRARY / 'Cup/01 Round/Cup - S01E02 - A vs B.mkv'

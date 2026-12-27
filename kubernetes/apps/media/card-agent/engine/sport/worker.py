@@ -32,6 +32,8 @@ import tribute  # noqa: E402
 from rules import Transient, fetch, session  # noqa: E402
 from tvsdb import TVSportsDB  # noqa: E402
 
+uploads_left = TVSportsDB.uploads_left
+
 E = os.environ.get
 HOME = Path(E('SPORT_HOME', '/mnt/truenas/data/posters/_maker/sport-engine'))
 LIBRARY = Path(E('SPORT_LIBRARY', '/mnt/truenas/data/media/sport'))
@@ -52,6 +54,7 @@ RENDERERS = int(E('SPORT_RENDERERS', '3'))
 NOFILE_PER_CYCLE = int(E('SPORT_NOFILE_PER_CYCLE', '40'))
 NOFILE_SAMPLE = int(E('SPORT_NOFILE_SAMPLE', '25'))
 NOFILE_RECHECK = int(E('SPORT_NOFILE_RECHECK_SECONDS', '43200'))
+NOFILE_RESERVE = int(E('SPORT_NOFILE_UPLOAD_RESERVE', '300'))
 NOFILE_IDLE = int(E('SPORT_NOFILE_IDLE_SECONDS', '3600'))
 NEW_FILE_DAYS = float(E('SPORT_NEW_FILE_DAYS', '3'))
 PLEX_WAIT = 300
@@ -487,7 +490,11 @@ class Cycle:
 
     def without_files(self):
         """Cards for episodes nobody here has a video of. They hold only text, flags and badges, so they are delivered at once,
-        and every NOFILE_SAMPLE-th goes to the reviewer instead, inside the hourly quota for old work."""
+        and every NOFILE_SAMPLE-th goes to the reviewer instead, inside the hourly quota for old work.
+        tvsportsdb allows a number of uploads a day, and the last NOFILE_RESERVE are kept for real files and posters."""
+        uploads = uploads_left()
+        if uploads is not None and uploads <= NOFILE_RESERVE:
+            return
         again = {(v['slug'], int(v['code'][1:].split('E')[0])) for v in self.items.values() if v.get('nofile') and v['status'] in ('retry', 'error')}
         idle = self.state.get('no_file_idle', 0)
         if not again and time.time() - idle < NOFILE_IDLE and all(r['published'] < idle for r in self.recipes.values()):
@@ -813,6 +820,9 @@ def decisions():
             log('made again:', f.stem, ex)
             state['items'][meta['key']] = {**again(state['items'].get(meta['key'], {})), 'why': str(ex)}
             shutil.rmtree(pdir)
+        except Transient as ex:
+            log('decisions wait:', ex)
+            break
         except Exception as ex:
             log('decision not applied, tried again next minute:', f.name, ex)
             METRICS['cycle_errors'] += 1
