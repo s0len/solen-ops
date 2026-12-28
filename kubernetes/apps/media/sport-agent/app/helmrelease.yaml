@@ -73,6 +73,7 @@ spec:
               # Families that upload to tvsportsdb, comma separated ("all" for every one). The rest go to Granska-kort/sport.
               SPORT_LIVE: all
               SPORT_IGNORE_SHOWS: FIFA World Cup 2026
+              SPORT_NOFILE_PER_CYCLE: "200"
               CARDS_EXCHANGE: /exchange
               CARDS_STATE: /state/state.json
               CARDS_WORK: /work
