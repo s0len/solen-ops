@@ -20,6 +20,10 @@ class QuotaSpent(ApiError, Transient):
     """The account has used its uploads for today."""
 
 
+class Unreachable(ApiError, Transient):
+    """tvsportsdb is down or restarting."""
+
+
 class TVSportsDB:
     logins = {}
     quota = (0.0, None)
@@ -66,7 +70,9 @@ class TVSportsDB:
                 if ex.code == 429 and n + 1 < tries:
                     time.sleep(min(int(ex.headers.get('Retry-After') or 5), 60))
                     continue
-                raise ApiError(ex.code, detail) from None
+                raise (Unreachable if ex.code in (502, 503, 504) else ApiError)(ex.code, detail) from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as ex:
+                raise Unreachable(0, str(ex) or type(ex).__name__) from None
         raise ApiError(0, 'no answer')
 
     def login(self):

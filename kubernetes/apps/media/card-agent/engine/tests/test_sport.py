@@ -178,6 +178,24 @@ class UploadQuota(unittest.TestCase):
         self.assertEqual(tvsdb.TVSportsDB.uploads_left(), 42)
 
 
+class SiteDown(unittest.TestCase):
+    def ask(self, fault):
+        with mock.patch.object(tvsdb.urllib.request, 'urlopen', side_effect=fault):
+            tvsdb.TVSportsDB('http://x').shows()
+
+    def test_a_restart_of_the_site_is_not_a_fault_of_the_picture(self):
+        for fault in (tvsdb.urllib.error.URLError(ConnectionRefusedError(111, 'refused')), TimeoutError('slow'), ConnectionResetError(),
+                      tvsdb.urllib.error.HTTPError('u', 503, '', {}, io.BytesIO(b'busy'))):
+            with self.assertRaises(worker.Transient):
+                self.ask(fault)
+
+    def test_a_refusal_of_one_picture_still_counts(self):
+        for code in (400, 500):
+            with self.assertRaises(tvsdb.ApiError) as got:
+                self.ask(tvsdb.urllib.error.HTTPError('u', code, '', {}, io.BytesIO(b'no')))
+            self.assertNotIsInstance(got.exception, worker.Transient)
+
+
 class PosterStills(unittest.TestCase):
     def test_a_family_without_stills_never_opens_the_file(self):
         src = (ENGINE / 'sport/render_job.py').read_text()
