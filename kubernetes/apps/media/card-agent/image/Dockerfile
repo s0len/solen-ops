@@ -7,9 +7,13 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/cards/python \
     UV_PYTHON_PREFERENCE=only-managed \
     EASYOCR_MODULE_PATH=/opt/cards/easyocr
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends mesa-vulkan-drivers \
-    && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:1df84d04c4322902dba81c290508cdf3d89524d210b9fe03154bea6c4e3bfbb6 \
+    https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v8.1.3-2/jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz \
+    /tmp/jellyfin-ffmpeg.tar.xz
+RUN mkdir -p /opt/jellyfin-ffmpeg \
+    && tar -xJf /tmp/jellyfin-ffmpeg.tar.xz -C /opt/jellyfin-ffmpeg \
+    && rm /tmp/jellyfin-ffmpeg.tar.xz \
+    && /opt/jellyfin-ffmpeg/ffmpeg -hide_banner -h filter=tonemapx | grep -q apply_dovi
 
 COPY engine/pyproject.toml engine/uv.lock /opt/cards/engine/
 RUN cd /opt/cards/engine && uv sync --frozen --no-install-project && rm -rf /root/.cache/uv

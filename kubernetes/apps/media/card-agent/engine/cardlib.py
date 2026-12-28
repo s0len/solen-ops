@@ -71,11 +71,17 @@ def is_dv5(path):
 
 DOVI = ('libplacebo={size}apply_dolbyvision=1:tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:'
         'color_trc=bt709:format=yuv420p')
+DOVI_FFMPEG = Path(os.environ.get('CARDS_DOVI_FFMPEG', '/opt/jellyfin-ffmpeg/ffmpeg'))
+DOVI_CPU = 'tonemapx=tonemap=bt2390:transfer=bt709:matrix=bt709:primaries=bt709:range=tv:format=yuv420p:apply_dovi=1'
 
 
 def grab(path, t, out, width=1920, accurate=True):
     pre = []
-    if is_dv5(path):
+    exe = 'ffmpeg'
+    if is_dv5(path) and DOVI_FFMPEG.exists():
+        exe = str(DOVI_FFMPEG)
+        vf = (f"scale='min({width},iw)':-2," if width else '') + DOVI_CPU
+    elif is_dv5(path):
         vf = DOVI.format(size=f"w='min({width},iw)':h=-2:" if width else '')
         pre = ['-init_hw_device', 'vulkan']
     elif is_hdr(path):
@@ -84,7 +90,7 @@ def grab(path, t, out, width=1920, accurate=True):
         vf = 'scale=trunc(iw*sar/2)*2:ih,setsar=1,bwdif=deint=interlaced'
         if width:
             vf += f",scale='min({width},iw)':-2:flags=lanczos"
-    cmd = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '2']
+    cmd = ['nice', '-n', '10', exe, '-nostdin', '-v', 'error', '-y', '-threads', '2']
     cmd += pre
     if not accurate:
         cmd += ['-noaccurate_seek']
