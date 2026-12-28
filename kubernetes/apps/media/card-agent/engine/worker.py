@@ -9,7 +9,6 @@ Hermes never writes to the NAS; it only drops decision files that cardctl.py wri
 import argparse
 import datetime as dt
 import http.server
-import io
 import json
 import os
 import re
@@ -18,7 +17,6 @@ import sys
 import threading
 import time
 import traceback
-import urllib.request
 from pathlib import Path
 
 import job
@@ -39,8 +37,6 @@ STATE = Path(E('CARDS_STATE', '/state/state.json'))
 WORK = Path(E('CARDS_WORK', '/work'))
 MEDIA_MAP = [tuple(x.split('=', 1)) for x in E('CARDS_MEDIA_MAP', '/data/media=/mnt/truenas/data/media').split(',') if '=' in x]
 ROOTS = [r for r in E('CARDS_SONARR_ROOTS', '/data/media/serier,/data/media/anime-serier,/data/media/barnserier').split(',') if r]
-TITLE_CARDS_URL = E('CARDS_TITLE_CARDS_URL',
-                    'https://raw.githubusercontent.com/s0len/meta-manager-config/main/metadata/series/title_cards.yaml')
 CYCLE = int(E('CARDS_CYCLE_SECONDS', '1800'))
 LOOKBACK_DAYS = int(E('CARDS_LOOKBACK_DAYS', '14'))
 MEDIUX_RECENT_DAYS = int(E('CARDS_MEDIUX_RECENT_DAYS', '120'))
@@ -152,26 +148,6 @@ def mediux_shows():
     return out
 
 
-def title_cards():
-    try:
-        import yaml
-        raw = urllib.request.urlopen(TITLE_CARDS_URL, timeout=60).read()
-        meta = (yaml.safe_load(raw) or {}).get('metadata') or {}
-    except Exception as ex:
-        log('title_cards.yaml unavailable:', ex)
-        return None
-    out = {}
-    for tv, show in meta.items():
-        for s, season in ((show or {}).get('seasons') or {}).items():
-            for e, ep in ((season or {}).get('episodes') or {}).items():
-                if isinstance(ep, dict) and ep.get('url_poster'):
-                    try:
-                        out[(int(tv), int(s), int(e))] = ep['url_poster']
-                    except (TypeError, ValueError):
-                        continue
-    return out
-
-
 class Cycle:
     def __init__(self, dry=False):
         from sources import Plex, Sonarr
@@ -186,7 +162,6 @@ class Cycle:
         self.by_tvdb = {s.get('tvdbId'): s for s in self.series.values()}
         self.eps_cache = {}
         self.plex_cache = {}
-        self.cards_yaml = None
         self.our_cards = None
         self.plan = []
         self.jobs_run = 0
@@ -441,27 +416,9 @@ class Cycle:
             self.mark(key, 'held', **base, reason=reason, held_at_epoch=time.time())
 
     def theirs(self, key, series, x, s, e):
-        tv = series['tvdbId']
         base = dict(show=series['title'], code=code(s, e), title=x.get('title'))
-        if self.cards_yaml is None:
-            self.cards_yaml = title_cards() or {}
-        url = self.cards_yaml.get((tv, s, e))
-        mx = self.mediux.get(tv)
-        if url and mx:
-            self.plan.append(('mediux', key, code(s, e), series['title'], url))
-            if self.dry:
-                return
-            try:
-                f = fetch_mediux(url, mx['prefix'], s, e)
-            except Exception as ex:
-                return self.mark(key, 'waiting_mediux', **base, reason=f'download failed: {str(ex)[:200]}', url=url)
-            return self.mark(key, 'shadow' if MODE == 'shadow' else 'delivered', **base, file=f.name, source='mediux', url=url)
-        if mx or url:
-            self.plan.append(('wait_mediux', key, code(s, e), series['title'], 'no card in title_cards.yaml' if not url else 'not in artwork folder'))
-            return self.mark(key, 'waiting_mediux', **base, reason='no MediUX card in title_cards.yaml yet' if not url
-                             else 'show has MediUX cards in the yaml but none in the artwork folder; refresh it on the workstation')
         if not self.dry:
-            self.mark(key, 'new_show', **base, reason='show has no cards at all: make a recipe on the workstation')
+            self.mark(key, 'new_show', **base, reason='no recipe: give the show its own look on the workstation; MediUX is only for shows not on disk')
         self.plan.append(('new_show', key, code(s, e), series['title'], ''))
 
 
@@ -480,33 +437,6 @@ def reference_cards(idx, show, ep, out_dir):
         except Exception:
             continue
     return refs
-
-
-def fetch_mediux(url, prefix, s, e):
-    from PIL import Image
-    data = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'card-agent'}), timeout=120).read()
-    fmt = Image.open(io.BytesIO(data)).format
-    ext = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(fmt)
-    if not ext:
-        raise ValueError(f'unexpected image format {fmt}')
-    name = f'{prefix} - {code(s, e)}{ext}'
-    dst = (SHADOW if MODE == 'shadow' else DEST) / name
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    with open(dst, 'xb') as fh:
-        fh.write(data)
-    if MODE != 'shadow':
-        mediux_row(name, url)
-        request_sync()
-    return dst
-
-
-def mediux_row(name, url):
-    with LOCK:
-        rows = json.loads(MEDIUX_MANIFEST.read_text()) if MEDIUX_MANIFEST.exists() else []
-        m = re.search(r'\{tvdb-(\d+)\}', name)
-        rows.append({'file': name, 'url': url, 'tvdb': int(m[1]) if m else None, 'show': name.split(' (')[0],
-                     'creator': None, 'set': None, 'placed': True, 'fetched_by': 'card-agent', 'fetched': iso()})
-        write_json(MEDIUX_MANIFEST, rows)
 
 
 SYNC = {'wanted': False, 'last': 0.0}
@@ -682,14 +612,6 @@ def promote_shadow():
         if not src.exists():
             st.update(status='held', since=iso(), reason='the owner removed the shadow card', held_at_epoch=time.time())
             continue
-        if st.get('source') == 'mediux':
-            dst = DEST / st['file']
-            if not dst.exists():
-                shutil.copyfile(src, dst)
-                mediux_row(st['file'], st.get('url'))
-                request_sync()
-            st.update(status='delivered', since=iso())
-            continue
         meta = {'name_prefix': st['file'].rsplit(' - ', 1)[0], 'code': st['code'], 'show': st['show'], 'title': st.get('title')}
         try:
             deliver(meta, src, {'mode': 'shadow-promoted'}, st.get('why', ''))
@@ -725,7 +647,7 @@ def publish_status():
     try:
         write_json(STATUS / 'status.json', status)
         write_json(STATUS / 'held.json', pick('held', 'error'))
-        write_json(STATUS / 'waiting.json', pick('waiting_title', 'waiting_plex', 'waiting_file', 'waiting_mediux', 'queued', 'retry'))
+        write_json(STATUS / 'waiting.json', pick('waiting_title', 'waiting_plex', 'waiting_file', 'queued', 'retry'))
         write_json(STATUS / 'new-shows.json', sorted({(v.get('show') or '') for v in eps.values() if v['status'] == 'new_show'}))
         write_json(STATUS / 'recent.json', pick('delivered', 'shadow')[-200:])
         write_json(STATUS / 'untitled.json', sorted(({'key': k, **v} for k, v in eps.items() if v.get('untitled') is not None),

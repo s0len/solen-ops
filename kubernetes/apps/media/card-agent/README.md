@@ -18,12 +18,12 @@ They share one PVC: Hermes owns it (its login is at the root), the worker sees `
 | The show has | Result |
 | --- | --- |
 | a recipe in `/posters/_maker/cards-engine/recipes/` | rendered in that look, reviewed, delivered |
-| MediUX cards and no recipe | fetched from MediUX when `title_cards.yaml` has the episode, else it waits |
-| neither | listed in `cards-engine/agent/new-shows.json` for the workstation |
+| no recipe | listed in `cards-engine/agent/new-shows.json` for the workstation, even when MediUX has cards |
 
-A recipe always wins: a show we gave our own look never gets MediUX cards again, and MediUX never overwrites
-anything. An episode whose title is still `TBA` waits (21 days at most, then it is held for a person), unless the
-recipe sets `untitled_days`: then it gets the show's generic card after that many days.
+A show on disk gets our own look, never MediUX cards (owner, 2026-12-28): MediUX is only for shows that are not on
+disk, and the agent only sees episodes with a file. An episode whose title is still `TBA` waits (21 days at most,
+then it is held for a person), unless the recipe sets `untitled_days`: then it gets the show's generic card after that
+many days.
 
 A card made without a real title (`TBA`, `Avsnitt 5`, the show logo) is watched: as soon as Sonarr or Plex has a
 real title, the agent renders the episode again, Hermes reviews it, and the new card replaces the old one under the

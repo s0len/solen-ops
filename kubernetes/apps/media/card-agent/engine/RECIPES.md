@@ -2,7 +2,7 @@
 
 The card agent (`media/card-agent`, README next to this folder) renders a card for every new episode of a show
 that has a **published recipe**. The workstation makes the look; the agent only repeats it. If a show has no
-recipe, the agent makes nothing for it (MediUX cards aside) and lists it in `agent/new-shows.json`.
+recipe, the agent makes nothing for it and lists it in `agent/new-shows.json`. It never fetches MediUX cards.
 
 Paths on the workstation (the cluster mounts the NAS at the same paths):
 
@@ -67,8 +67,8 @@ Hooks must work for an episode they have never seen: `ep` has only `s`, `e`, `co
 - `held.json`: episodes a person must handle, with the reason (title still TBA after 21 days and no `untitled_days`, the reviewer
   held it, the render failed three times, the show is `auto: false`). Fix the recipe and re-publish, or make
   the card by hand and deliver it with `deliver_cards.py`; the agent counts any card in the artwork folder as done.
-- `new-shows.json`: shows with new episodes and no cards at all: candidates for a new recipe.
-- `waiting.json`: episodes waiting for a title, a Plex scan, a file, or MediUX. Nothing to do unless one is old.
+- `new-shows.json`: shows with new episodes and no recipe, MediUX shows included: candidates for a new recipe.
+- `waiting.json`: episodes waiting for a title, a Plex scan or a file. Nothing to do unless one is old.
 - `untitled.json`: cards made without a real title that the agent re-renders once Sonarr or Plex has one. If the
   reviewer turns the new card down, the old card stays (`refused_title`) until the title changes again.
 
