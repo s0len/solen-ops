@@ -62,14 +62,30 @@ def is_hdr(path):
     return out.split(',')[0] in ('smpte2084', 'arib-std-b67')
 
 
+@functools.lru_cache(maxsize=512)
+def is_dv5(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=dv_profile',
+                          '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=60).stdout
+    return any(x.strip() == '5' for x in out.replace(',', '\n').splitlines())
+
+
+DOVI = ('libplacebo={size}apply_dolbyvision=1:tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:'
+        'color_trc=bt709:format=yuv420p')
+
+
 def grab(path, t, out, width=1920, accurate=True):
-    if is_hdr(path):
+    pre = []
+    if is_dv5(path):
+        vf = DOVI.format(size=f"w='min({width},iw)':h=-2:" if width else '')
+        pre = ['-init_hw_device', 'vulkan']
+    elif is_hdr(path):
         vf = (f"scale='min({width},iw)':-2:flags=lanczos," if width else '') + TONEMAP
     else:
         vf = 'scale=trunc(iw*sar/2)*2:ih,setsar=1,bwdif=deint=interlaced'
         if width:
             vf += f",scale='min({width},iw)':-2:flags=lanczos"
     cmd = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '2']
+    cmd += pre
     if not accurate:
         cmd += ['-noaccurate_seek']
     cmd += ['-ss', f'{t:.3f}', '-i', path, '-frames:v', '1', '-vf', vf, '-q:v', '2', str(out)]

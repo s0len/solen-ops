@@ -7,6 +7,10 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/cards/python \
     UV_PYTHON_PREFERENCE=only-managed \
     EASYOCR_MODULE_PATH=/opt/cards/easyocr
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends mesa-vulkan-drivers \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY engine/pyproject.toml engine/uv.lock /opt/cards/engine/
 RUN cd /opt/cards/engine && uv sync --frozen --no-install-project && rm -rf /root/.cache/uv
 
