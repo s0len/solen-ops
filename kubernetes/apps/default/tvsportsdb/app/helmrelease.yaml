@@ -38,7 +38,7 @@ spec:
           init-migrations:
             image:
               repository: ghcr.io/s0len/tvsportsdb-backend
-              tag: latest@sha256:ba9278a357101f4283d1fbb2f2e0f832f7f7a6aec4512d58ecd0dca557a7d4e8
+              tag: latest@sha256:7d16924b92a37fd0e5f45bddb73000ecdbc148577ed4537f984a937e05a02128
             command: ["alembic", "upgrade", "head"]
             env:
               DATABASE_URL:
@@ -58,7 +58,7 @@ spec:
           app:
             image:
               repository: ghcr.io/s0len/tvsportsdb-backend
-              tag: latest@sha256:ba9278a357101f4283d1fbb2f2e0f832f7f7a6aec4512d58ecd0dca557a7d4e8
+              tag: latest@sha256:7d16924b92a37fd0e5f45bddb73000ecdbc148577ed4537f984a937e05a02128
             env:
               TZ: ${TIMEZONE}
               ENVIRONMENT: production
@@ -69,7 +69,7 @@ spec:
               # "<anything the client sent>, <client IP added by Cloudflare>,
               # <cloudflared pod IP>". The client is 2 entries from the right.
               TRUSTED_PROXY_HOPS: "2"
-              UPDATER_LEAGUES: "4391:auto,4370:auto,4443:2023,4443:2024,4443:2025,4443:auto,4371:auto,4328:auto,4480:auto,4481:auto,4490:auto,4502:auto,4380:auto,4387:auto,4407:auto,4436:2026,4436:auto,4437:2026,4437:auto,4373:auto"
+              UPDATER_LEAGUES: "4391:auto,4370:auto,4443:2023,4443:2024,4443:2025,4443:auto,4371:auto,4328:auto,4480:auto,4481:auto,4490:auto,4502:auto,4380:auto,4387:auto,4407:auto,4436:2026,4436:auto,4437:2026,4437:auto,4373:auto,4454:auto,5873:auto,4732:auto,5753:auto"
               UPDATER_CRON_HOURS: "8,10,11,12,14,15,16,17,19,20"
               SNOOKER_UPDATER_ENABLED: "true"
               SNOOKER_UPDATER_CRON_HOURS: "8,12,15,18"
