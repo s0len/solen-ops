@@ -32,7 +32,7 @@ spec:
           app:
             image:
               repository: ghcr.io/s0len/playbook
-              tag: develop@sha256:a5dfedb23c6c308824ff3ae380908cabe77ae1755469a294811dd9a83967bafc
+              tag: develop@sha256:3262d4c6df5ee05b92e4ef934c5a20b92037f57aa5aa84cc047b1b6eca34399e
               pullPolicy: Always
             env:
               CACHE_DIR: /settings/cache
