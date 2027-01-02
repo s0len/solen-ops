@@ -755,11 +755,13 @@ class FileTitles(unittest.TestCase):
         self.assertTrue(worker.same_title('Paris SG vs Arsenal', 'Paris Saint-Germain vs Arsenal'))
         self.assertTrue(worker.same_title('Bod_Glimt vs Sporting CP', 'Bodø/Glimt vs Sporting CP'))
         self.assertTrue(worker.same_title('Liverpool vs Paris Saint-Germain', 'Liverpool vs Paris Saint-Germain'))
+        self.assertTrue(worker.same_title('Quarter Final - Judd Trump vs Ronnie O_Sullivan', "Quarter Final - Judd Trump vs Ronnie O'Sullivan"))
 
     def test_another_event_does_not_match(self):
         self.assertFalse(worker.same_title('Atl_tico Madrid vs Arsenal', 'Arsenal vs Atlético Madrid'))
         self.assertFalse(worker.same_title('Practice', 'Free Practice 1'))
         self.assertFalse(worker.same_title('Race', None))
+        self.assertFalse(worker.same_title('R1 - Ronnie O_Sullivan vs Jack Lisowski', "R1 - Joe O'Connor vs Jack Lisowski"))
 
 
 class PlexStandIn(unittest.TestCase):

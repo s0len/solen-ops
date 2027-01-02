@@ -97,9 +97,9 @@ def plain(s):
 
 
 def same_title(file_title, row_title):
-    """File names carry '_' for what they could not hold ('ø/' in Bodø/Glimt too), and short club names."""
+    """File names carry '_' for what they could not hold ('ø/' in Bodø/Glimt and the apostrophe in O'Sullivan too), and short club names."""
     a = plain(re.sub(r'\bParis SG\b', 'Paris Saint-Germain', file_title or ''))
-    return re.fullmatch(re.escape(a).replace('_', r'\w ?'), plain(row_title)) is not None
+    return re.fullmatch(re.escape(a).replace('_', r'\w? ?'), plain(row_title)) is not None
 
 
 def scan_library(root):
